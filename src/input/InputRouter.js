@@ -1155,6 +1155,18 @@ class InputRouter {
     const agent = this.session.getAgent(pane.agentId);
     if (!agent) return { action: 'no_agent' };
 
+    // Swallow Ctrl+Z (0x1a / SUB). Modern Claude Code and codex bind ^Z to
+    // self-suspend (they raise SIGTSTP on seeing the byte). An agent runs under
+    // bukowski's PTY, not a job-control shell, so once stopped there is no `fg`
+    // to resume it: the pane freezes and only an external `kill -CONT <pid>`
+    // revives it. A TUI agent never wants a literal SUB byte, so drop it before
+    // it reaches the PTY. (bukowski's own ^Z — suspending the whole app — is a
+    // separate path in TerminalManager and is unaffected.)
+    if (data.includes('\x1a')) {
+      data = data.replace(/\x1a/g, '');
+      if (data === '') return { action: 'passthrough', agentId: pane.agentId };
+    }
+
     agent.write(data);
     return { action: 'passthrough', agentId: pane.agentId };
   }
