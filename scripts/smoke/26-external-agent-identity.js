@@ -78,7 +78,7 @@ async function connectBridge(server, { pid, cwd, agentType = 'codex' }) {
   return { socket, clientState, id: socket.lastResult()?.assignedAgentId };
 }
 
-const CWD = '/home/sheemeh/projects';
+const CWD = '/home/x/projects';
 
 // Real pids, because the server deliberately holds a name only while the
 // process that earned it is alive (block 6). Fabricated pid numbers would be
@@ -123,7 +123,7 @@ async function run() {
   console.log('4. genuinely different bridges still get different names');
   const other = await connectBridge(server, { pid: livePid(), cwd: CWD });
   ok(other.id === 'codex-projects-2', `a second bridge process is codex-projects-2 (got ${other.id})`);
-  const elsewhere = await connectBridge(server, { pid: livePid(), cwd: '/home/sheemeh/projects/azra-agent' });
+  const elsewhere = await connectBridge(server, { pid: livePid(), cwd: '/home/x/projects/azra-agent' });
   ok(elsewhere.id === 'codex-azra-agent-1', `another directory starts its own count (got ${elsewhere.id})`);
   const claude = await connectBridge(server, { pid: livePid(), cwd: CWD, agentType: 'claude' });
   ok(claude.id === 'claude-projects-1', `another type starts its own count (got ${claude.id})`);

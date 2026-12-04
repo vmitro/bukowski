@@ -48,8 +48,8 @@ function instance(pid, cwd) {
 }
 
 // The real box: a broad instance at ~/projects and a nested one beneath it.
-const PROJECTS = '/home/sheemeh/projects';
-const AZRA = '/home/sheemeh/projects/azra-agent';
+const PROJECTS = '/home/x/projects';
+const AZRA = '/home/x/projects/azra-agent';
 instance(3525338, PROJECTS);
 instance(846624, AZRA);
 const allRunning = () => true;
@@ -65,7 +65,7 @@ console.log('2. containment');
 ok(isWithin(PROJECTS, PROJECTS), 'a directory contains itself');
 ok(isWithin(PROJECTS, AZRA), 'a parent contains its child');
 ok(!isWithin(AZRA, PROJECTS), 'a child does not contain its parent');
-ok(!isWithin(PROJECTS, '/home/sheemeh/projects-old'),
+ok(!isWithin(PROJECTS, '/home/x/projects-old'),
   'a sibling sharing a name prefix is not inside (path-segment aware)');
 ok(!isWithin(null, PROJECTS) && !isWithin(PROJECTS, null), 'missing paths never match');
 
@@ -222,7 +222,7 @@ ok(withCwd(PROJECTS).every((i) => i.cwd === PROJECTS), 'never a parent or a chil
 ok(!withCwd(PROJECTS).some((i) => i.pid === 846624),
   'the nested instance does NOT answer for its parent directory');
 ok(withCwd(`${AZRA}/`).length === 1, 'a trailing slash is the same directory');
-ok(withCwd('/home/sheemeh/projects/azra-agent-old').length === 0,
+ok(withCwd('/home/x/projects/azra-agent-old').length === 0,
   'a directory with a shared prefix is not it');
 ok(withCwd(null).length === 0 && withCwd('').length === 0, 'no remembered directory → no claim');
 ok(withCwd('/nowhere').length === 0, 'a vanished directory finds nothing, rather than guessing');

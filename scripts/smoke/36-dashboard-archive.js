@@ -45,8 +45,8 @@ const AZRA = 'claude-azra-1';
 
 const store = new DashboardStore({ root: ROOT });
 const repos = [
-  { repo: 'meddaemon', root: '/home/sheemeh/projects/meddaemon' },
-  { repo: 'azra', root: '/home/sheemeh/projects/azra' },
+  { repo: 'meddaemon', root: '/home/x/projects/meddaemon' },
+  { repo: 'azra', root: '/home/x/projects/azra' },
 ];
 const PID = store.createProject(CURATOR, { name: 'Archive Smoke', goal: 'g', repos }, { ts: 1000 }).projectId;
 let ts = 2000;

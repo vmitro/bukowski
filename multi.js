@@ -131,7 +131,7 @@ process.on('SIGUSR1', () => {
 // from cwd, so every instance restarted this way came back as `sheemeh*`
 // instead of azra-agent/meddaemon/projects, changing every agent's federated id
 // and breaking cross-instance addressing fleet-wide. The sidecar then claimed
-// cwd=/home/sheemeh, which contains every project directory, so the instance
+// cwd=/home/x, which contains every project directory, so the instance
 // would capture bridges belonging to all of them.
 // Requires running inside tmux ($TMUX_PANE); logs + no-ops otherwise.
 process.on('SIGUSR2', () => {
@@ -327,6 +327,32 @@ terminal.registerSignalHandlers();
     const panes = layoutManager.getAllPanes();
     if (panes.length > 0) {
       layoutManager.focusedPaneId = panes[0].id;
+    }
+  }
+
+  // Re-pane orphan roster agents. A session saved while a pane was zoomed by
+  // pre-d8ddecd code persisted only the single zoom pane (savedLayout was never
+  // serialized), so the layout holds one pane while the roster still lists every
+  // agent. Those orphans never get a pane -> never spawn -> blank. Rebuild a pane
+  // for each roster agent the layout dropped so the spawn loop below revives it.
+  if (restoredSession && session.layout) {
+    const paned = new Set(layoutManager.getAllPanes().map(p => p.agentId));
+    const orphans = session.getAllAgents().filter(
+      a => a.type !== 'chat' && a.type !== 'dashboard' && !paned.has(a.id)
+    );
+    if (orphans.length) {
+      let orient = 'vertical';
+      for (const agent of orphans) {
+        const target = layoutManager.getAllPanes()[0];
+        if (target) layoutManager.focusedPaneId = target.id;
+        layoutManager.split(orient, agent.id);
+        orient = orient === 'vertical' ? 'horizontal' : 'vertical';
+      }
+      layoutManager.equalize();
+      // split() moved focus to the last new pane; restore the saved focus.
+      if (session.focusedPaneId && layoutManager.findPane(session.focusedPaneId)) {
+        layoutManager.focusedPaneId = session.focusedPaneId;
+      }
     }
   }
 

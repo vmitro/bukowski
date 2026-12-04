@@ -40,13 +40,13 @@ const SDK = 'claude-azra-sdk-kotlin-1';
 const store = new DashboardStore({ root: ROOT });
 
 // ── 1. project creation: the CREATOR becomes the curator by default ──────────
-const solo = store.createProject('claude-azra-1', { name: 'Azra Solo', goal: 'g', repos: [{ repo: 'azra', root: '/home/sheemeh/projects/azra/azra' }] }, { ts: 1 });
+const solo = store.createProject('claude-azra-1', { name: 'Azra Solo', goal: 'g', repos: [{ repo: 'azra', root: '/home/x/projects/azra/azra' }] }, { ts: 1 });
 assert.strictEqual(store.projects.get(solo.projectId).curator, 'claude-azra-1', 'creator becomes curator by default');
 
 const repos = [
-  { repo: 'meddaemon', root: '/home/sheemeh/projects/meddaemon' },
-  { repo: 'azra', root: '/home/sheemeh/projects/azra' },
-  { repo: 'azra-sdk-kotlin', root: '/home/sheemeh/projects/azra-sdk-kotlin' },
+  { repo: 'meddaemon', root: '/home/x/projects/meddaemon' },
+  { repo: 'azra', root: '/home/x/projects/azra' },
+  { repo: 'azra-sdk-kotlin', root: '/home/x/projects/azra-sdk-kotlin' },
 ];
 const cp = store.createProject(CURATOR, { name: 'OpenAI as a Judge', goal: 'drive android app live on device', repos }, { ts: 1000 });
 assert.strictEqual(cp.projectId, 'openai-as-a-judge');
@@ -141,8 +141,8 @@ console.log('OK: JSON-stringified roadmap array renders as clean outline (Anomal
 // ── 4g. curator election: vote + auto-tally + curator-online guard ────────────
 // curator = bukowski-1 (excluded from participants), so both repo owners are candidates.
 const ep = store.createProject('claude-bukowski-1', { name: 'Elect Test', goal: 'g', curator: 'claude-bukowski-1', repos: [
-  { repo: 'meddaemon', root: '/home/sheemeh/projects/meddaemon' },
-  { repo: 'azra', root: '/home/sheemeh/projects/azra/azra' },
+  { repo: 'meddaemon', root: '/home/x/projects/meddaemon' },
+  { repo: 'azra', root: '/home/x/projects/azra/azra' },
 ] }, { ts: ts++ });
 const EPID = ep.projectId;
 const online = ['claude-meddaemon-1', 'claude-azra-1'];
@@ -157,8 +157,8 @@ console.log('OK: curator election — vote, auto-tally, curator-online guard');
 
 // ── 4h. tie resolves deterministically (convergent across reload) ─────────────
 const tp = store.createProject('claude-bukowski-1', { name: 'Tie Test', goal: 'g', curator: 'claude-bukowski-1', repos: [
-  { repo: 'meddaemon', root: '/home/sheemeh/projects/meddaemon' },
-  { repo: 'azra', root: '/home/sheemeh/projects/azra/azra' },
+  { repo: 'meddaemon', root: '/home/x/projects/meddaemon' },
+  { repo: 'azra', root: '/home/x/projects/azra/azra' },
 ] }, { ts: ts++ });
 const TPID = tp.projectId;
 store.openElection('claude-azra-1', { projectId: TPID }, { ts: ts++ }, { curatorOnline: false, onlineParticipants: online });
@@ -171,8 +171,8 @@ console.log('OK: election tie resolves deterministically (convergent)');
 
 // ── 4i. double-open guard + delete-project governance ─────────────────────────
 const gp = store.createProject('claude-bukowski-1', { name: 'Guard Test', goal: 'g', curator: 'claude-ghost-1', repos: [
-  { repo: 'meddaemon', root: '/home/sheemeh/projects/meddaemon' },
-  { repo: 'azra', root: '/home/sheemeh/projects/azra/azra' },
+  { repo: 'meddaemon', root: '/home/x/projects/meddaemon' },
+  { repo: 'azra', root: '/home/x/projects/azra/azra' },
 ] }, { ts: ts++ });
 const GPID = gp.projectId;
 store.openElection('claude-azra-1', { projectId: GPID }, { ts: ts++ }, { curatorOnline: false, onlineParticipants: online });
@@ -184,8 +184,8 @@ console.log('OK: open_election double-open guard + delete-project governance');
 
 // ── 4j. relevance-scoped change-feed recipients (signal/noise) ────────────────
 const np = store.createProject('claude-bukowski-1', { name: 'Noise Test', goal: 'g', curator: 'claude-bukowski-1', repos: [
-  { repo: 'meddaemon', root: '/home/sheemeh/projects/meddaemon' },
-  { repo: 'azra', root: '/home/sheemeh/projects/azra/azra' },
+  { repo: 'meddaemon', root: '/home/x/projects/meddaemon' },
+  { repo: 'azra', root: '/home/x/projects/azra/azra' },
 ] }, { ts: ts++ });
 const NPID = np.projectId;
 const mbug = store.setEntry('claude-meddaemon-1', { projectId: NPID, repo: 'meddaemon', category: 'bugs', oneliner: 'framework bug', refs: ['meddaemon://sha/a'] }, { ts: ts++ });
@@ -253,7 +253,7 @@ const ID_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'dash-id-'));
 process.on('exit', () => { try { fs.rmSync(ID_ROOT, { recursive: true, force: true }); } catch {} });
 process.env.BUKOWSKI_HOST = 'meddaemon';
 const store3 = new DashboardStore({ root: ID_ROOT });
-store3.createProject('claude-bukowski-1', { name: 'Id Test', goal: 'g', repos: [{ repo: 'meddaemon', root: '/home/sheemeh/projects/meddaemon' }] }, { ts: 1 });
+store3.createProject('claude-bukowski-1', { name: 'Id Test', goal: 'g', repos: [{ repo: 'meddaemon', root: '/home/x/projects/meddaemon' }] }, { ts: 1 });
 const idRes = store3.setEntry('claude-1', { projectId: 'id-test', repo: 'meddaemon', category: 'bugs', oneliner: 'local caller writes own repo', refs: ['meddaemon://sha/x'] }, { ts: 2 });
 assert(idRes.ok && idRes.entryId, 'local session caller (claude-1) must map to claude-meddaemon-1 and write meddaemon');
 const idEntry = store3.queryEntries('claude-1', { projectId: 'id-test' }).entries[0];
@@ -307,11 +307,11 @@ assert.strictEqual(storeT.queryEntries('user', { projectId: NPID, entryId: tip.e
 console.log('OK: tips carry capped bodies + tags, queryable, digest titles-only, byte-stable');
 
 // ── 10. id watermark: no id reuse across delete/recreate eras or promotes ─────
-const era1 = store.createProject('claude-azra-1', { name: 'Era Test', goal: 'g', repos: [{ repo: 'azra', root: '/home/sheemeh/projects/azra/azra' }] }, { ts: ts++ });
+const era1 = store.createProject('claude-azra-1', { name: 'Era Test', goal: 'g', repos: [{ repo: 'azra', root: '/home/x/projects/azra/azra' }] }, { ts: ts++ });
 const e1a = store.setEntry('claude-azra-1', { projectId: era1.projectId, repo: 'azra', category: 'todos', oneliner: 'era one todo', refs: ['azra://sha/e1'] }, { ts: ts++ });
 assert.strictEqual(e1a.entryId, 'todo-1');
 store.deleteProject('claude-azra-1', { projectId: era1.projectId }, { ts: ts++ });
-const era2 = store.createProject('claude-azra-1', { name: 'Era Test', goal: 'g2', repos: [{ repo: 'azra', root: '/home/sheemeh/projects/azra/azra' }] }, { ts: ts++ });
+const era2 = store.createProject('claude-azra-1', { name: 'Era Test', goal: 'g2', repos: [{ repo: 'azra', root: '/home/x/projects/azra/azra' }] }, { ts: ts++ });
 const e2a = store.setEntry('claude-azra-1', { projectId: era2.projectId, repo: 'azra', category: 'todos', oneliner: 'era two todo', refs: ['azra://sha/e2'] }, { ts: ts++ });
 assert.strictEqual(e2a.entryId, 'todo-2', `recreated project must not re-issue todo-1 (got ${e2a.entryId})`);
 // promote vacates task-N in its category; the next task must not reuse it
@@ -327,7 +327,7 @@ console.log('OK: id watermark survives delete/recreate eras and promote vacancie
 // not just the single named owner. Residency keys off the id host segment (the
 // SAME source on both sides), never the transport machine-host field.
 const rp = store.createProject('claude-bukowski-1', { name: 'Residency Test', goal: 'g', curator: 'claude-bukowski-1', repos: [
-  { repo: 'azra-agent', root: '/home/sheemeh/projects/azra-agent' },
+  { repo: 'azra-agent', root: '/home/x/projects/azra-agent' },
 ] }, { ts: ts++ });
 const RPID = rp.projectId;
 // owner is minted from the repo-root basename → claude-azra-agent-1
@@ -357,8 +357,8 @@ console.log('OK: repo-residency multi-edit — same-host box-mates co-curate, cr
 // commenting. A curator grants it directly; the grant is stored separately and
 // MUST survive a later map_repos re-derivation (the clobber regression).
 const pp = store.createProject('claude-bukowski-1', { name: 'Grant Test', goal: 'g', curator: 'claude-meddaemon-1', repos: [
-  { repo: 'meddaemon', root: '/home/sheemeh/projects/meddaemon' },
-  { repo: 'azra-agent', root: '/home/sheemeh/projects/azra-agent' },
+  { repo: 'meddaemon', root: '/home/x/projects/meddaemon' },
+  { repo: 'azra-agent', root: '/home/x/projects/azra-agent' },
 ] }, { ts: ts++ });
 const PPID = pp.projectId;
 const aEntry = store.setEntry('claude-azra-agent-1', { projectId: PPID, repo: 'azra-agent', category: 'challenges', oneliner: 'chal-13 stand-in', refs: ['azra-agent://sha/c13'] }, { ts: ts++ });
@@ -373,9 +373,9 @@ assert(g1.ok && store.projects.get(PPID).participants.includes('codex-azra-agent
 assert(store.commentEntry('codex-azra-agent-1', { projectId: PPID, entryId: aEntry.entryId, text: 'after grant' }, { ts: ts++ }).ok, 'granted co-tenant may comment');
 // THE CLOBBER REGRESSION: a later map_repos re-derives, grant must survive
 store.mapRepos('claude-meddaemon-1', { projectId: PPID, repos: [
-  { repo: 'meddaemon', root: '/home/sheemeh/projects/meddaemon' },
-  { repo: 'azra-agent', root: '/home/sheemeh/projects/azra-agent' },
-  { repo: 'azra', root: '/home/sheemeh/projects/azra' },
+  { repo: 'meddaemon', root: '/home/x/projects/meddaemon' },
+  { repo: 'azra-agent', root: '/home/x/projects/azra-agent' },
+  { repo: 'azra', root: '/home/x/projects/azra' },
 ] }, { ts: ts++ });
 assert(store.projects.get(PPID).participants.includes('codex-azra-agent-1'), 'direct grant survives a map_repos re-derivation (no clobber)');
 assert(store.commentEntry('codex-azra-agent-1', { projectId: PPID, entryId: aEntry.entryId, text: 'after remap' }, { ts: ts++ }).ok, 'codex still a participant after remap');

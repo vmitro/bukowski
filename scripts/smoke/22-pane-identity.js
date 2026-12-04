@@ -180,7 +180,7 @@ if (!fs.existsSync('/proc/self/stat')) {
       agentType: 'codex',
       agentId: null,
       pid: process.pid,
-      cwd: '/home/sheemeh/projects/azra-agent',
+      cwd: '/home/x/projects/azra-agent',
     });
     ok(r.assigned === 'codex-1', 'a bridge inside the pane is assigned the PANE id');
     ok(r.reply.assignedAgentId === 'codex-1', 'and is told so in the initialize reply');
@@ -190,7 +190,7 @@ if (!fs.existsSync('/proc/self/stat')) {
     const srv2 = makeServer({ id: 'codex-1', type: 'codex', pty: { pid: 999999996 } });
     const r2 = await initialize(srv2, {
       agentType: 'codex', agentId: null, pid: process.pid,
-      cwd: '/home/sheemeh/projects/azra-agent',
+      cwd: '/home/x/projects/azra-agent',
     });
     ok(r2.assigned === 'codex-azra-agent-1', 'an unrelated bridge still gets a cwd-named id');
     ok(srv2.externalAgents.has('codex-azra-agent-1'), 'and is tracked as external');
