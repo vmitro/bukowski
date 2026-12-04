@@ -22,6 +22,26 @@ const SESSION_ID_PATTERNS = {
 const ROLLOUT_RE = new RegExp(`rollout-(\\d{4}-\\d{2}-\\d{2}T[\\d-]+)-${UUID_RE}\\.jsonl$`, 'i');
 const ANSI_RE = /\x1b\[[0-9;?]*[a-zA-Z]/g;
 
+// A codex rollout's first line is a `session_meta` record carrying
+// payload.thread_source: "user" (a resumable session) or "guardian_review"
+// (a review thread — `codex resume` refuses it: "Cannot resume a Guardian
+// review thread. Resume its parent session instead."). thread_source sits in
+// the first few hundred bytes, before the large base_instructions blob, so a
+// 4 KiB head read is enough. Returns the source string, or null on any error
+// (unreadable file, truncated head, no match) — caller treats null as "unknown,
+// keep as candidate" so a read glitch never discards a real session.
+const rolloutThreadSource = (p) => {
+  try {
+    const fd = fs.openSync(p, 'r');
+    try {
+      const buf = Buffer.alloc(4096);
+      const n = fs.readSync(fd, buf, 0, 4096, 0);
+      const m = buf.toString('utf-8', 0, n).match(/"thread_source"\s*:\s*"([^"]+)"/);
+      return m ? m[1] : null;
+    } finally { fs.closeSync(fd); }
+  } catch { return null; }
+};
+
 class Agent {
   constructor(config) {
     this.id = config.id;
@@ -170,7 +190,14 @@ class Agent {
     walk(rootPid, 0);
 
     // One process can hold several rollout handles (stale ones from earlier
-    // sessions). The live session is the newest by the timestamp in the filename.
+    // sessions, plus any guardian_review thread it spawned). The live session is
+    // the newest by the timestamp in the filename — BUT a guardian_review thread
+    // produces a rollout NEWER than its own parent, and `codex resume <review>`
+    // is refused ("Cannot resume a Guardian review thread. Resume its parent
+    // session instead."). Picking the newest blindly therefore saves an
+    // unresumable id and the agent dies on the next restore. Only user threads
+    // (session_meta.thread_source === "user") are resumable, so skip any rollout
+    // we can positively identify as non-user and keep the newest user one.
     let best = null;
     for (const pid of pids) {
       let fds;
@@ -179,7 +206,10 @@ class Agent {
         let target;
         try { target = fs.readlinkSync(`/proc/${pid}/fd/${fd}`); } catch { continue; }
         const m = target.match(ROLLOUT_RE);
-        if (m && (!best || m[1] > best.ts)) best = { ts: m[1], uuid: m[2] };
+        if (!m || (best && m[1] <= best.ts)) continue;
+        const src = rolloutThreadSource(target);
+        if (src && src !== 'user') continue;   // guardian_review etc — not resumable
+        best = { ts: m[1], uuid: m[2] };
       }
     }
     return best ? best.uuid : null;
