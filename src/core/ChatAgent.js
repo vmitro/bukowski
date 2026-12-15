@@ -135,7 +135,10 @@ class ChatAgent extends EventEmitter {
 
   _formatMessage(fipaMessage) {
     const timestamp = new Date(fipaMessage._timestamp);
-    const sender = fipaMessage.sender?.name || 'unknown';
+    // A reply sent from an off-terminal user-sink (ADR 0002) is marked, so
+    // the pane shows the owner answered from the phone, not the keyboard.
+    const via = fipaMessage._meta?.via;
+    const sender = (fipaMessage.sender?.name || 'unknown') + (via ? ` (via ${via})` : '');
     const performative = fipaMessage.performative;
 
     // Extract clean content

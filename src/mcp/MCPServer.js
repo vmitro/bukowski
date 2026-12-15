@@ -46,6 +46,12 @@ class MCPServer extends EventEmitter {
     // loaded as a channel, not the bare tools connection of the same agent.
     this.channelSockets = new Map();
 
+    // Sockets that declared role:'user-sink' at initialize (ADR 0002): an
+    // off-terminal surface for the human, e.g. the phone gateway. Every
+    // message delivered to `user` is pushed to each of them as
+    // notifications/user/message, and they may answer with user_reply.
+    this.userSinks = new Set();
+
     // Agents currently mid-turn (between a UserPromptSubmit and the Stop that
     // ends the turn), reported by the lifecycle hooks via bukowski/turn_state.
     // While an agent is busy its assistant message is open and carries
@@ -301,7 +307,8 @@ class MCPServer extends EventEmitter {
         }
       },
       ...require('./dashboardTools').DASHBOARD_TOOLS,
-      ...require('./eventTools').EVENT_TOOLS
+      ...require('./eventTools').EVENT_TOOLS,
+      ...require('./userTools').USER_TOOLS
     ];
   }
 
@@ -495,6 +502,12 @@ class MCPServer extends EventEmitter {
           });
         }
 
+        if (params?.role === 'user-sink') {
+          clientState.userSink = true;
+          this.userSinks.add(socket);
+          socket.once('close', () => this.userSinks.delete(socket));
+        }
+
         this._sendResult(socket, id, {
           protocolVersion: '2024-11-05',
           // experimental['claude/channel'] advertises Claude Code "channels":
@@ -509,6 +522,29 @@ class MCPServer extends EventEmitter {
           serverInfo: { name: 'bukowski-mcp', version: '1.0.0' },
           assignedAgentId: assignedId
         });
+        break;
+      }
+
+      case 'user_reply': {
+        // The human answering from off-terminal (ADR 0002). Sent as `user`
+        // through the same FIPAHub path ChatAgent uses, so the agent cannot
+        // tell it from a reply typed into the ChatPane.
+        if (!clientState.userSink) {
+          this._sendError(socket, id, -32600, 'user_reply requires role:user-sink');
+          break;
+        }
+        try {
+          if (typeof params?.to !== 'string' || !params.to) throw new Error('user_reply requires to');
+          if (typeof params?.text !== 'string' || !params.text) throw new Error('user_reply requires text');
+          const result = this._sendFipaMessage(
+            'inform', 'user', params.to, params.text,
+            params.conversationId || null, params.inReplyTo || null,
+            { via: params.via || 'sink' }
+          );
+          this._sendResult(socket, id, result);
+        } catch (err) {
+          this._sendError(socket, id, -32000, err.message);
+        }
         break;
       }
 
@@ -882,6 +918,19 @@ class MCPServer extends EventEmitter {
           out.push(summary);
         }
         return out;
+      }
+
+      case 'notify_user': {
+        requireString('text');
+        const URGENCY = ['fyi', 'answer', 'blocking'];
+        if (args.urgency !== undefined && !URGENCY.includes(args.urgency)) {
+          throw new Error(`notify_user urgency must be one of ${URGENCY.join('|')}`);
+        }
+        const meta = { urgency: args.urgency || 'answer', expectsReply: args.expectsReply === true };
+        if (typeof args.re === 'string' && args.re) meta.re = args.re;
+        if (typeof args.spoken === 'string' && args.spoken) meta.spoken = args.spoken;
+        return this._sendFipaMessage('inform', callerAgentId, 'user', args.text,
+          args.conversationId, args.inReplyTo, meta);
       }
 
       case 'set_notifications': {
@@ -1307,7 +1356,7 @@ class MCPServer extends EventEmitter {
    * Send a FIPA message via FIPAHub
    * @private
    */
-  _sendFipaMessage(performative, from, to, content, conversationId = null, inReplyTo = null) {
+  _sendFipaMessage(performative, from, to, content, conversationId = null, inReplyTo = null, meta = null) {
     if (!this.fipaHub) {
       throw new Error('FIPA Hub not available');
     }
@@ -1353,6 +1402,7 @@ class MCPServer extends EventEmitter {
     // the field, but this layer never forwarded it, so a reply lost its link to
     // the exact message it answered even when it landed on the right thread.
     const opts = inReplyTo ? { conversationId, inReplyTo } : { conversationId };
+    if (meta) opts._meta = meta;
     let result;
     switch (performative) {
       case 'request':
@@ -1383,6 +1433,43 @@ class MCPServer extends EventEmitter {
     void result; // fire-and-forget; replies arrive via the message queue
 
     return { success: true, conversationId };
+  }
+
+  /**
+   * Push a message delivered to `user` to every attached user-sink
+   * (ADR 0002). No sink attached: no-op, the ChatPane path is unchanged.
+   * @param {FIPAMessage} message
+   */
+  pushToUserSinks(message) {
+    if (!message || this.userSinks.size === 0) return;
+    const from = message.sender?.name || 'unknown';
+    const localFrom = this.federationHub?.resolveLocalAlias?.(from) || from;
+    const meta = message._meta || {};
+    const text = typeof message.content === 'string'
+      ? message.content
+      : JSON.stringify(message.content);
+    const params = {
+      conversationId: message.conversationId,
+      messageId: message._id,
+      performative: message.performative,
+      from,
+      instance: {
+        host: this.federationHub?.host || process.env.BUKOWSKI_HOST || null,
+        sessionId: this.session?.id || null,
+        sessionName: this.session?.name || null,
+        cwd: process.cwd(),
+      },
+      agentName: this.session?.getAgent?.(localFrom)?.name || null,
+      text,
+      ts: message._timestamp || Date.now(),
+    };
+    for (const k of ['re', 'urgency', 'expectsReply', 'spoken']) {
+      if (meta[k] !== undefined) params[k] = meta[k];
+    }
+    const line = JSON.stringify({ jsonrpc: '2.0', method: 'notifications/user/message', params }) + '\n';
+    for (const sock of this.userSinks) {
+      try { sock.write(line); } catch { this.userSinks.delete(sock); }
+    }
   }
 
   /**

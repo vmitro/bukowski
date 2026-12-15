@@ -1,6 +1,6 @@
 # ADR 0002 — Reach the human off-terminal: `user` sink, phone gateway, voice
 
-- Status: Accepted (owner calls resolved 2026-12-11; one open question)
+- Status: Accepted (owner calls resolved 2026-12-11)
 - Date: 2026-12-11
 - Deciders: bukowski fleet (curator `claude-bukowski-1`), owner (vmitro)
 - Grounding: owner request 2026-12-11 (answers to the human drown in ~20 panes of FIPA/timer traffic); research at HEAD `7fbdf80`
@@ -22,7 +22,7 @@ What exists today:
 1. **Keep `user` as the one human address.** Agents keep sending `to:'user'`. No new `human-1` identity: a parallel principal would be unknown to ChatPane, room reflection (`multi.js:1280`) and dashboard recipients (`DashboardStore.js:1161`), and would split the human in two.
 2. **Add a `user-sink` client role to the MCP socket.** A client that initializes with `role:'user-sink'` receives every message an instance delivers to `user`, as a push. The terminal ChatPane path is unchanged — the sink is an additional delivery, not a replacement.
 3. **Add a `user_reply` method on the sink connection.** It sends FIPA from `{id:'user'}` to the named agent on the given `conversationId`, through the same `FIPAHub.send` path ChatAgent uses. To the agent, a phone reply is indistinguishable from the owner typing in ChatPane.
-4. **Add an agent-facing `notify_user` tool**: `{ text, re, urgency, expectsReply }`. A thin wrapper over `_sendFipaMessage(to:'user')` that puts `re` (one line: what the human asked / what this answers), `urgency` and `expectsReply` in `_meta`. `re` closes the gap in Context §5 — the agent knows what it is answering; nothing else does. Plain `to:'user'` sends still reach the sink at default urgency.
+4. **Add an agent-facing `notify_user` tool**: `{ text, re, urgency, expectsReply, spoken }`. A thin wrapper over `_sendFipaMessage(to:'user')` that puts `re` (one line: what the human asked / what this answers), `urgency` and `expectsReply` in `_meta`. `re` closes the gap in Context §5 — the agent knows what it is answering; nothing else does. Plain `to:'user'` sends still reach the sink at default urgency.
 5. **One gateway daemon per box** (`bukowski-gateway`) attaches as `user-sink` to every local instance, owns phone delivery, persistence and reply routing. The phone talks only to the gateway. The gateway lives in **its own repo**; bukowski owns only the sink protocol (Phase 0). The Android app is a separate repo too.
 6. **The gateway is reachable only over the tailnet**, with per-device pairing tokens. Never bound to `0.0.0.0`, never exposed publicly.
 
@@ -36,10 +36,10 @@ Emitted on the sink socket whenever a message to `user` is delivered (same point
 {"jsonrpc":"2.0","method":"notifications/user/message","params":{
   "conversationId":"…","messageId":"…","performative":"inform",
   "from":"claude-azra-agent-2","instance":{"host":"azra-agent","sessionId":"…","sessionName":"azra-agent","cwd":"/home/x/projects/azra-agent"},
-  "agentName":"…","text":"…","re":"…","urgency":"answer","expectsReply":true,"ts":1797000000000}}
+  "agentName":"…","text":"…","re":"…","urgency":"answer","expectsReply":true,"spoken":"…","ts":1797000000000}}
 ```
 
-`re`/`urgency`/`expectsReply` are absent for plain `to:'user'` sends (gateway defaults: `urgency:"answer"`, `expectsReply:false`).
+`re`/`urgency`/`expectsReply`/`spoken` are absent for plain `to:'user'` sends (gateway defaults: `urgency:"answer"`, `expectsReply:false`).
 
 ### Reply (gateway → instance)
 
@@ -109,6 +109,4 @@ Side finding: `deliverFipaToLocal` also calls `queueMessage('user', …)`, so `m
 3. Gateway: **own repo**; bukowski carries only the sink protocol.
 4. Remote instances (netcup): **later** (Phase 3).
 
-## Open question
-
-5. **Voice as an address (`to:'voice'`)?** Proposed answer: no — voice is how a message is delivered, not who it goes to. A separate address would split the human again (same objection as `human-1`), and the agent can't know whether the owner is driving; the phone's mode decides that. Instead, add an optional `spoken` field to `notify_user`: a short, speech-friendly version of `text` (no code blocks, paths or markdown, which read terribly aloud). The phone reads `spoken` if present, else a stripped `text`.
+5. **No `to:'voice'` address; a `spoken` field instead.** Voice is how a message is delivered, not who it goes to. A separate address would split the human again (same objection as `human-1`), and the agent can't know whether the owner is driving; the phone's mode decides that. `notify_user` takes an optional `spoken`: a short, speech-friendly version of `text` (no code blocks, paths or markdown, which read terribly aloud). The phone reads `spoken` if present, else a stripped `text`.

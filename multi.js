@@ -873,6 +873,14 @@ terminal.registerSignalHandlers();
     function deliverFipaToLocal(message, to) {
       if (!to || !message) return;
 
+      // The human is no queue: ChatPane renders `user` mail from
+      // ConversationManager, and off-terminal sinks get a push (ADR 0002).
+      // Queueing it filled messageQueues['user'] to its cap, never drained.
+      if (to === 'user') {
+        mcpServer.pushToUserSinks(message);
+        return;
+      }
+
       mcpServer.queueMessage(to, message);
 
       const agent = session.getAgent(to);

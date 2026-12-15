@@ -28,6 +28,7 @@ scripts=(
   "$here/26-external-agent-identity.js"
   "$here/28-agent-aliases.js"
   "$here/30-notifications.js"
+  "$here/38-user-sink.js"
   "$here/21-list-agents-aliases.js"
   "$here/20-fipa-reply-tools.js"
   "$here/10-local-alias-fipa.js"

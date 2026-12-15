@@ -800,7 +800,8 @@ const TOOLS = [
     }
   },
   ...require('./dashboardTools').DASHBOARD_TOOLS,
-  ...require('./eventTools').EVENT_TOOLS
+  ...require('./eventTools').EVENT_TOOLS,
+  ...require('./userTools').USER_TOOLS
 ];
 
 /**
