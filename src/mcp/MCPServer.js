@@ -22,6 +22,7 @@ const { resolvePaneAgent } = require('../utils/procTree');
  * Communication is via Unix socket in /tmp/bukowski-mcp-<pid>.sock
  */
 const { AliasStore } = require('./AliasStore');
+const { readSessionTitle } = require('../utils/agentSessions');
 
 class MCPServer extends EventEmitter {
   constructor(session, fipaHub, ipcHub, dashboardStore = null) {
@@ -810,6 +811,7 @@ class MCPServer extends EventEmitter {
         // report, 2026-10-12).
         // Self-chosen names come FIRST: they are what a sender should use, and
         // the generated ones are what they should stop caching.
+        this._rebindPersisted();
         const aliasesFor = (id, federatedId) => [
           ...this._aliasesOf(id),
           ...(federatedId && federatedId !== id ? [federatedId] : []),
@@ -822,6 +824,11 @@ class MCPServer extends EventEmitter {
             type: a.type,
             federatedId,
             aliases: aliasesFor(a.id, federatedId),
+            // The name the agent's own CLI gives its session (/rename,
+            // codex thread_name). Display only until ADR 0003 Phase B.
+            title: a.agentSessionId
+              ? readSessionTitle(a.type, this.session.cwd || process.cwd(), a.agentSessionId)
+              : null,
             source: 'session'
           };
         });
@@ -1658,6 +1665,9 @@ class MCPServer extends EventEmitter {
     if (this._agentExists(alias) || this.federationHub?.resolveLocalAlias?.(alias)) {
       return { ok: false, error: `"${alias}" is already an agent id on this instance` };
     }
+    // Bind every live record first: a record whose session is running under
+    // another seat right now is a live holder, not a stale reservation.
+    this._rebindPersisted();
     const holder = this.agentAliases.get(alias);
     if (holder && holder !== agentId && this._agentExists(holder)) {
       return { ok: false, error: `"${alias}" is held by ${holder}` };
@@ -1668,14 +1678,14 @@ class MCPServer extends EventEmitter {
     // believe it owns the name.
     let tookOver = null;
     const stale = this.persistedAliases.get(alias);
-    if (stale && stale.agentId !== agentId && !this._agentExists(stale.agentId)) {
-      tookOver = stale.agentId;
+    if (stale && !this._liveHolderOf(stale)) {
+      tookOver = stale.agentId || stale.agentSessionId;
     }
     for (const [name, owner] of this.agentAliases) {
       if (owner === agentId && name !== alias) this.agentAliases.delete(name);
     }
     for (const [name, rec] of this.persistedAliases) {
-      if (rec.agentId === agentId && name !== alias) this.persistedAliases.delete(name);
+      if (name !== alias && this._recOwnedBy(rec, agentId)) this.persistedAliases.delete(name);
     }
     this.agentAliases.set(alias, agentId);
     this._persistAlias(agentId, alias);
@@ -1712,14 +1722,19 @@ class MCPServer extends EventEmitter {
     return target;
   }
 
-  /** Every self-chosen name pointing at this agent. @private */
   /**
-   * Promote every persisted claim whose agent exists RIGHT NOW into the live
-   * map. This is what makes a name survive a respawn: a pane keeps its local id
-   * (claude-1) across restart, so its claim rebinds the first time anything
-   * asks. A bridge seat's id churns (bug-26), so its old record simply never
-   * rebinds and the agent re-claims instead — which is correct, and is why an
-   * unbound record must not resolve.
+   * Promote every persisted claim whose agent is running RIGHT NOW into the
+   * live map. This is what makes a name survive a respawn.
+   *
+   * ADR 0003: a record with an agentSessionId binds to whichever live agent
+   * runs that session, on whatever seat the restore gave it; seats are
+   * ephemeral, so a permuted or hand-rebuilt save cannot move a name onto
+   * another conversation. A binding whose agent has moved on to a different
+   * session (e.g. /clear) is dropped: the alias ended with its session.
+   * A v1 record (no session) binds by seat as before, and is stamped with the
+   * holder's session on that first bind if it is trusted, so v1 files upgrade
+   * themselves in one boot. A bridge seat's id churns (bug-26) and it has no
+   * session yet, so its old record never rebinds and it re-claims instead.
    *
    * Cheap: both maps hold a handful of entries. Called from the read paths
    * rather than on a timer so there is no window where a restored name is
@@ -1730,8 +1745,14 @@ class MCPServer extends EventEmitter {
     if (!this.persistedAliases?.size) return;
     let dirty = false;
     for (const [alias, rec] of this.persistedAliases) {
-      if (this.agentAliases.has(alias)) continue;
-      if (!this._agentExists(rec.agentId)) continue;
+      const bound = this.agentAliases.get(alias);
+      if (bound && rec.agentSessionId && this._agentBySession(rec.agentSessionId) !== bound) {
+        this.agentAliases.delete(alias);
+      } else if (bound) {
+        continue;
+      }
+      const holder = this._liveHolderOf(rec);
+      if (!holder) continue;
       // Never let a record resurrect a name that is now a real agent id or a
       // pane's federated spelling — the same shadowing guard _claimAlias uses.
       if (this._agentExists(alias) || this.federationHub?.resolveLocalAlias?.(alias)) {
@@ -1739,10 +1760,15 @@ class MCPServer extends EventEmitter {
         dirty = true;
         continue;
       }
-      this.agentAliases.set(alias, rec.agentId);
+      this.agentAliases.set(alias, holder);
+      if (rec.agentSessionId) {
+        rec.agentId = holder;  // refresh the display hint
+      } else {
+        rec.agentSessionId = this._identitySessionOf(holder);  // v1 -> v2
+      }
       rec.lastSeen = Date.now();
       dirty = true;
-      this.emit('agent:alias', { agentId: rec.agentId, alias, restored: true });
+      this.emit('agent:alias', { agentId: holder, alias, restored: true });
     }
     if (dirty) this.aliasStore.save(this.persistedAliases);
   }
@@ -1756,6 +1782,7 @@ class MCPServer extends EventEmitter {
         || this.session?.getAgent?.(agentId)?.type
         || prev?.agentType
         || null,
+      agentSessionId: this._identitySessionOf(agentId),
       claimedAt: prev && prev.agentId === agentId ? prev.claimedAt : Date.now(),
       lastSeen: Date.now(),
     });
@@ -1769,10 +1796,42 @@ class MCPServer extends EventEmitter {
       if (owner === agentId) { this.agentAliases.delete(name); dropped.push(name); }
     }
     for (const [name, rec] of this.persistedAliases) {
-      if (rec.agentId === agentId) { this.persistedAliases.delete(name); if (!dropped.includes(name)) dropped.push(name); }
+      if (this._recOwnedBy(rec, agentId)) { this.persistedAliases.delete(name); if (!dropped.includes(name)) dropped.push(name); }
     }
     if (dropped.length) this.aliasStore.save(this.persistedAliases);
     return dropped;
+  }
+
+  /**
+   * The session id this live agent runs, if it is trusted as identity: a
+   * pane whose id was minted, scraped, fd-proven or resumed. Bridge seats
+   * have none until their initialize reports one (ADR 0003 Phase B).
+   * @private
+   */
+  _identitySessionOf(agentId) {
+    return this.session?.getAgent?.(agentId)?.identitySessionId || null;
+  }
+
+  /** The live agent running this session, whatever its seat, or null. @private */
+  _agentBySession(sessionId) {
+    if (!sessionId) return null;
+    for (const a of this.session?.getAllAgents?.() || []) {
+      if (a.identitySessionId === sessionId) return a.id;
+    }
+    return null;
+  }
+
+  /** The live agent a persisted record belongs to right now, or null. @private */
+  _liveHolderOf(rec) {
+    if (rec.agentSessionId) return this._agentBySession(rec.agentSessionId);
+    return rec.agentId && this._agentExists(rec.agentId) ? rec.agentId : null;
+  }
+
+  /** Is this persisted record this agent's own claim? @private */
+  _recOwnedBy(rec, agentId) {
+    return rec.agentSessionId
+      ? this._agentBySession(rec.agentSessionId) === agentId
+      : rec.agentId === agentId;
   }
 
   // Self-chosen names routing to this agent, for the federation roster

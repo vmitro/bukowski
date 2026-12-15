@@ -308,10 +308,7 @@ terminal.registerSignalHandlers();
       autostart: true
     });
     // Authoritative: we chose this id, so capture must never re-guess it.
-    if (fresh.sessionId) {
-      claude.agentSessionId = fresh.sessionId;
-      claude.sessionIdCaptured = true;
-    }
+    if (fresh.sessionId) claude.setSessionId(fresh.sessionId, 'minted');
 
     session.addAgent(claude);
     session.layout = new (require('./src/layout/LayoutNode').Pane)(claude.id);
@@ -534,8 +531,7 @@ terminal.registerSignalHandlers();
     const fresh = getFreshSessionArgs(AGENT_TYPES, agent.type, combinedArgs);
     agent.command = typeConfig.command;
     agent.args = [...combinedArgs, ...fresh.args, ...fipaArgs];
-    agent.agentSessionId = fresh.sessionId;
-    agent.sessionIdCaptured = !!fresh.sessionId;
+    agent.setSessionId(fresh.sessionId, 'minted');
     agent.exitCode = null;
     agent.status = 'stopped';
 
@@ -1888,8 +1884,7 @@ terminal.registerSignalHandlers();
       if (agent.type === 'codex' && typeof agent.resolveCodexSessionId === 'function') {
         const codexId = agent.resolveCodexSessionId();
         if (codexId && !assignedIds.has(codexId)) {
-          agent.agentSessionId = codexId;
-          agent.sessionIdCaptured = true;
+          agent.setSessionId(codexId, 'fd');
         }
       }
 
@@ -1911,7 +1906,9 @@ terminal.registerSignalHandlers();
         // Fall back to filesystem mtime when no PTY scrape is available
         const sessionId = await findLatestSession(agent.type, cwd, agent.spawnedAt, assignedIds);
         if (sessionId) {
-          agent.agentSessionId = sessionId;
+          // Re-finding the id we already hold proves nothing new, but must not
+          // demote a minted/resumed id to 'guessed' either (ADR 0003).
+          if (sessionId !== agent.agentSessionId) agent.setSessionId(sessionId, 'guessed');
           assignedIds.add(sessionId);
         } else if (agent.agentSessionId) {
           // No new session found, preserve existing
@@ -1944,8 +1941,7 @@ terminal.registerSignalHandlers();
         ? (prev.sessionIdCaptured ? prev : agent)
         : ((prev.spawnedAt || 0) <= (agent.spawnedAt || 0) ? prev : agent);
       const drop = keep === prev ? agent : prev;
-      drop.agentSessionId = null;
-      drop.sessionIdCaptured = false;
+      drop.setSessionId(null);
       owners.set(id, keep);
     }
   }
@@ -2036,7 +2032,7 @@ terminal.registerSignalHandlers();
     if (agent && !agent.pty && agent.type !== 'chat' && agent.type !== 'dashboard') {
       // On fresh sessions, drop any stale saved agentSessionId to avoid reusing old resumes
       if (!restoredSession) {
-        agent.agentSessionId = null;
+        agent.setSessionId(null);
       }
 
       // If restoring a session, rebuild command+args from AGENT_TYPES + resume args
@@ -2061,7 +2057,12 @@ terminal.registerSignalHandlers();
           // known rather than inferred — mark it authoritative so the next
           // save does not re-derive it from transcript mtimes and hand it to
           // a sibling pane.
-          if (isValidUuid) agent.sessionIdCaptured = true;
+          // A guessed id stays guessed: resuming it does not prove it was this
+          // pane's conversation, so it must not carry an alias (ADR 0003).
+          if (isValidUuid) {
+            agent.setSessionId(sessionId, agent.sessionIdSource === 'guessed' ? 'guessed' : 'resumed');
+            agent.sessionIdCaptured = true;  // either way, never re-derive by mtime
+          }
         }
       }
 
@@ -2174,10 +2175,7 @@ terminal.registerSignalHandlers();
       autostart: true
     });
     // Authoritative: we chose this id, so capture must never re-guess it.
-    if (fresh.sessionId) {
-      newAgent.agentSessionId = fresh.sessionId;
-      newAgent.sessionIdCaptured = true;
-    }
+    if (fresh.sessionId) newAgent.setSessionId(fresh.sessionId, 'minted');
 
     session.addAgent(newAgent);
 

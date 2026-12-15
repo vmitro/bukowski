@@ -312,7 +312,82 @@ async function findLatestSession(agentType, cwd, startTime, excludeIds = new Set
   return extractSessionId(agentType, newestFile);
 }
 
+const TITLE_TAIL_BYTES = 256 * 1024;
+const titleCache = new Map(); // file -> { size, mtimeMs, titles }
+
+/** Read the last `bytes` of a file. Transcripts reach >1 GB; never read them whole. */
+function readTail(file, bytes) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const { size } = fs.fstatSync(fd);
+    const len = Math.min(size, bytes);
+    const buf = Buffer.alloc(len);
+    fs.readSync(fd, buf, 0, len, size - len);
+    return buf.toString('utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** stat-keyed memo so the roster can ask on every list_agents for free. */
+function cachedByStat(file, compute) {
+  let st;
+  try { st = fs.statSync(file); } catch { return null; }
+  const hit = titleCache.get(file);
+  if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit.value;
+  let value = null;
+  try { value = compute(); } catch { value = null; }
+  titleCache.set(file, { size: st.size, mtimeMs: st.mtimeMs, value });
+  return value;
+}
+
+/**
+ * The name the agent's own CLI gives this session, or null (ADR 0003).
+ *  - claude: last {"type":"custom-title"} record (/rename). Claude Code
+ *    re-appends it as the transcript grows, so the tail always holds it.
+ *  - codex: last thread_name for the id in ~/.codex/session_index.jsonl.
+ * Never throws: a title is display sugar, never a reason to fail a call.
+ */
+function readSessionTitle(agentType, cwd, sessionId) {
+  if (!sessionId || !/^[0-9a-f-]{8,64}$/i.test(sessionId)) return null;
+  const home = os.homedir();
+  if (agentType === 'claude') {
+    const dirs = [...new Set([escapePathForClaude(cwd), cwd.replace(/[^a-zA-Z0-9]/g, '-')])];
+    for (const d of dirs) {
+      const file = path.join(home, '.claude', 'projects', d, `${sessionId}.jsonl`);
+      const title = cachedByStat(file, () => {
+        const tail = readTail(file, TITLE_TAIL_BYTES);
+        const i = tail.lastIndexOf('"type":"custom-title"');
+        if (i < 0) return null;
+        const start = tail.lastIndexOf('\n', i) + 1;
+        const end = tail.indexOf('\n', i);
+        const rec = JSON.parse(tail.slice(start, end < 0 ? undefined : end));
+        return rec.sessionId === sessionId && rec.customTitle ? String(rec.customTitle) : null;
+      });
+      if (title) return title;
+    }
+    return null;
+  }
+  if (agentType === 'codex') {
+    const file = path.join(home, '.codex', 'session_index.jsonl');
+    const all = cachedByStat(file, () => {
+      const map = new Map();
+      for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+        if (!line) continue;
+        try {
+          const rec = JSON.parse(line);
+          if (rec.id && rec.thread_name) map.set(rec.id, String(rec.thread_name));
+        } catch { /* skip torn line */ }
+      }
+      return map;
+    });
+    return all?.get(sessionId) || null;
+  }
+  return null;
+}
+
 module.exports = {
+  readSessionTitle,
   getSessionDir,
   extractSessionId,
   extractCreationTime,

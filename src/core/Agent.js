@@ -52,6 +52,11 @@ class Agent {
     this.env = config.env || {};
     this.autostart = config.autostart ?? false;
     this.agentSessionId = config.agentSessionId || null;  // Agent's own session ID (for resume)
+    // Where agentSessionId came from (ADR 0003): 'minted' (we passed --session-id),
+    // 'scraped' (the CLI printed it), 'fd' (the process holds the transcript open),
+    // 'resumed' (we passed --resume with a trusted id), 'guessed' (newest
+    // transcript by mtime). Only a non-guessed id may carry an alias.
+    this.sessionIdSource = this.agentSessionId ? (config.sessionIdSource || null) : null;
 
     this.pty = null;
     this.terminal = null;
@@ -157,8 +162,7 @@ class Agent {
     this._sessionIdScanBuffer = (this._sessionIdScanBuffer + clean).slice(-2000);
     const match = this._sessionIdScanBuffer.match(pattern);
     if (match && match[1] !== this.agentSessionId) {
-      this.agentSessionId = match[1];
-      this.sessionIdCaptured = true;
+      this.setSessionId(match[1], 'scraped');
     }
   }
 
@@ -431,8 +435,25 @@ class Agent {
       args: cleanArgs,
       env: this.env,
       autostart: this.autostart,
-      agentSessionId: this.agentSessionId
+      agentSessionId: this.agentSessionId,
+      sessionIdSource: this.sessionIdSource
     };
+  }
+
+  /**
+   * Assign the session id together with its provenance. Anything but
+   * 'guessed' is authoritative: capture must not re-derive it from mtimes.
+   */
+  setSessionId(id, source) {
+    this.agentSessionId = id || null;
+    this.sessionIdSource = id ? source : null;
+    this.sessionIdCaptured = !!id && source !== 'guessed';
+  }
+
+  /** The session id if it is trusted as identity, else null (ADR 0003). */
+  get identitySessionId() {
+    return this.agentSessionId && this.sessionIdSource && this.sessionIdSource !== 'guessed'
+      ? this.agentSessionId : null;
   }
 
   static fromJSON(data) {

@@ -23,6 +23,10 @@ const crypto = require('crypto');
  * Nothing here is authoritative about routing. A loaded claim is a RECORD, not
  * a binding: MCPServer only resolves one once the agent it names exists again,
  * so an unbound claim can never shadow anybody. See _rebindPersisted.
+ *
+ * v2 (ADR 0003): a record carries the claimant's agentSessionId, and that, not
+ * the seat id, is what it binds to. agentId stays as a last-known hint, and is
+ * the only key a v1 record (or a seat with no trusted session) has.
  */
 class AliasStore {
   constructor(opts = {}) {
@@ -64,12 +68,13 @@ class AliasStore {
     const claims = parsed && typeof parsed.claims === 'object' ? parsed.claims : {};
     const now = Date.now();
     for (const [alias, rec] of Object.entries(claims)) {
-      if (!rec || typeof rec !== 'object' || !rec.agentId) continue;
+      if (!rec || typeof rec !== 'object' || (!rec.agentId && !rec.agentSessionId)) continue;
       const lastSeen = Number(rec.lastSeen) || 0;
       if (now - lastSeen > this.ttlMs) continue; // expired
       out.set(String(alias).toLowerCase(), {
-        agentId: String(rec.agentId),
+        agentId: rec.agentId ? String(rec.agentId) : null,
         agentType: rec.agentType ? String(rec.agentType) : null,
+        agentSessionId: rec.agentSessionId ? String(rec.agentSessionId) : null,
         claimedAt: Number(rec.claimedAt) || lastSeen,
         lastSeen,
       });
@@ -82,7 +87,7 @@ class AliasStore {
     try {
       fs.mkdirSync(this.root, { recursive: true });
       const body = {
-        version: 1,
+        version: 2,
         cwd: this.cwd,
         instance: path.basename(this.cwd),
         updatedAt: Date.now(),
