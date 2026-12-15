@@ -97,10 +97,20 @@ class Session extends EventEmitter {
     return session;
   }
 
+  // Both saves write a sibling temp file and rename it over the save. Writing
+  // in place truncated first, so a full disk left a 0-byte save and the next
+  // --restore found nothing and cold-started (bug-40: blcad, 2026-12-15).
   async save(dir = DEFAULT_SESSION_DIR, conversationManager = null) {
     await fs.promises.mkdir(dir, { recursive: true });
     const filepath = path.join(dir, `${this.id}.json`);
-    await fs.promises.writeFile(filepath, JSON.stringify(this.toJSON(conversationManager), null, 2));
+    const tmp = `${filepath}.${process.pid}.tmp`;
+    try {
+      await fs.promises.writeFile(tmp, JSON.stringify(this.toJSON(conversationManager), null, 2));
+      await fs.promises.rename(tmp, filepath);
+    } catch (err) {
+      await fs.promises.unlink(tmp).catch(() => {});
+      throw err;
+    }
     return filepath;
   }
 
@@ -113,7 +123,14 @@ class Session extends EventEmitter {
   saveSync(dir = DEFAULT_SESSION_DIR, conversationManager = null) {
     fs.mkdirSync(dir, { recursive: true });
     const filepath = path.join(dir, `${this.id}.json`);
-    fs.writeFileSync(filepath, JSON.stringify(this.toJSON(conversationManager), null, 2));
+    const tmp = `${filepath}.${process.pid}.tmp`;
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(this.toJSON(conversationManager), null, 2));
+      fs.renameSync(tmp, filepath);
+    } catch (err) {
+      try { fs.unlinkSync(tmp); } catch {}
+      throw err;
+    }
     return filepath;
   }
 
