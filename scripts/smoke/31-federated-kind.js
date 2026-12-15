@@ -77,7 +77,7 @@ console.log('4. a shorter path wins and brings its kind; an equal one does not c
 // _recordRemote adopts only a STRICTLY shorter path, so the mesh converges
 // instead of re-flooding. kind must ride along on the entry that wins.
 rx._recordRemote('codex-far-1', {
-  peerHost: 'hub', machineHost: 'hub', via: 'hub', path: ['hub', 'far'],
+  peerHost: 'hub', machineHost: 'far', via: 'hub', path: ['hub', 'far'],
   localTargetId: 'codex-1', type: 'codex', kind: 'pane',
 });
 ok(rx.resolveRemote('codex-far-1').via === 'hub', 'the two-hop route is recorded first');
@@ -89,7 +89,7 @@ ok(rx.resolveRemote('codex-far-1').via === 'far', 'a one-hop route replaces it')
 ok(rx.resolveRemote('codex-far-1').kind === 'seat', 'and its kind replaces the old one too');
 // Equal length must be refused, or two peers advertising the same agent flap.
 rx._recordRemote('codex-far-1', {
-  peerHost: 'other', machineHost: 'other', via: 'other', path: ['other'],
+  peerHost: 'other', machineHost: 'far', via: 'other', path: ['other'],
   localTargetId: 'codex-1', type: 'codex', kind: 'pane',
 });
 ok(rx.resolveRemote('codex-far-1').via === 'far', 'an equal-length route is refused (no flapping)');

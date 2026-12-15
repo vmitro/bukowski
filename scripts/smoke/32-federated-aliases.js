@@ -76,7 +76,7 @@ ok(late.resolveRemoteAlias?.('late-name') === 'codex-peer-9', 'a same-route rest
 
 console.log('4. but a competing equal-length route still cannot displace (no flapping)');
 late._recordRemote('codex-peer-9', {
-  peerHost: 'rival', machineHost: 'rival', via: 'rival', path: ['rival'],
+  peerHost: 'rival', machineHost: 'peerbox', via: 'rival', path: ['rival'],
   localTargetId: 'codex-9', type: 'codex', kind: 'seat', aliases: ['hijack'],
 });
 ok(late.resolveRemote('codex-peer-9').via === 'peerbox', 'the incumbent route is kept');
