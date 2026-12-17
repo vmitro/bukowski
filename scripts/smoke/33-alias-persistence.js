@@ -44,7 +44,10 @@ function instance(agents) {
   s.messageQueues = new Map();
   return s;
 }
-const pane = { id: 'claude-1', name: 'claude', type: 'claude', pty: { pid: 1 } };
+// The pane runs a trusted CLI session: since bug-42 a name survives a restart
+// by following that session, never by the seat alone (39-alias-follows-session).
+const pane = { id: 'claude-1', name: 'claude', type: 'claude', pty: { pid: 1 },
+  identitySessionId: '33333333-0000-4000-8000-000000000001' };
 
 console.log('1. a claim is written through to disk');
 const a = instance([pane]);
@@ -58,7 +61,7 @@ ok(onDisk.claims['dispatcher-prime']?.agentId === 'claude-1', 'the record names 
 ok(/^600$/.test((fs.statSync(path.join(tmpRoot, files[0])).mode & 0o777).toString(8)),
   'stored 0600 — a claim is not world-readable');
 
-console.log('2. it survives a respawn of the same seat');
+console.log('2. it survives a respawn of the same session');
 // New process, same cwd, pane keeps its local id. This is the headline.
 const b = instance([pane]);
 ok(b.agentAliases.size === 0, 'nothing is bound before anything asks');

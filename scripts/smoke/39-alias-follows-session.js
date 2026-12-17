@@ -83,25 +83,58 @@ ok(e._resolveAlias('place') === null, 'after the session changes, place no longe
 const re = e._claimAlias('codex-1', 'place');
 ok(re.ok && re.tookOverStaleClaim, 'the new session may re-claim it, reported as a takeover');
 
-console.log('6. a v1 record binds by seat once and upgrades itself');
-new AliasStore({ cwd: process.cwd() }).save(new Map([['legacy', {
-  agentId: 'codex-1', agentType: 'codex', claimedAt: Date.now(), lastSeen: Date.now(),
-}]]));
-const f = instance([pane('codex-1', SID_ASSEM, 'resumed'), pane('codex-2', SID_PLACE, 'resumed')]);
-ok(f._resolveAlias('legacy') === 'codex-1', 'v1 record binds to its seat');
-ok(JSON.parse(fs.readFileSync(storeFile(), 'utf8')).claims.legacy.agentSessionId === SID_ASSEM,
-  'and is stamped with that seat\'s trusted session');
-const f2 = instance([pane('codex-1', SID_PLACE, 'resumed'), pane('codex-2', SID_ASSEM, 'resumed')]);
-ok(f2._resolveAlias('legacy') === 'codex-2', 'from then on it follows the session, not the seat');
+// bug-42: a seat-keyed record binds only when the session now on that seat
+// claimed the name itself, as its own transcript proves. Transcripts live
+// under HOME; point it at a scratch dir holding fake ones.
+const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'alias-home-'));
+const realHome = process.env.HOME;
+process.env.HOME = fakeHome;
+const codexDir = path.join(fakeHome, '.codex', 'sessions', '2026', '12', '15');
+fs.mkdirSync(codexDir, { recursive: true });
+const rollout = (sid, lines) => fs.writeFileSync(
+  path.join(codexDir, `rollout-2026-12-15T10-00-00-${sid}.jsonl`), lines.join('\n') + '\n');
+const call = (args) => JSON.stringify({ type: 'event_msg', payload: { type: 'item_completed',
+  item: { type: 'McpToolCall', server: 'bukowski', tool: 'register_agent', arguments: args } } });
+const say = (text) => JSON.stringify({ type: 'event_msg', payload: { type: 'agent_message', message: text } });
+// ASSEM claimed "legacy" and "assem2"; PLACE only ever TALKED about "legacy".
+rollout(SID_ASSEM, [call({ type: 'codex' }), call({ alias: 'Legacy', type: 'codex' })]);
+rollout(SID_PLACE, [say('run register_agent{type:"codex",alias:"legacy"} later'), call({ type: 'codex', alias: 'place' })]);
+const v1 = (alias, seat) => ({ agentId: seat, agentType: 'codex', claimedAt: Date.now(), lastSeen: Date.now() });
+const tick = () => new Promise((r) => setTimeout(r, 50));
 
-console.log('7. a v1 record on a guessed seat binds but is not stamped');
-new AliasStore({ cwd: process.cwd() }).save(new Map([['legacy2', {
-  agentId: 'codex-1', agentType: 'codex', claimedAt: Date.now(), lastSeen: Date.now(),
-}]]));
+(async () => {
+console.log('6. a v1 record never binds by seat alone (bug-42)');
+new AliasStore({ cwd: process.cwd() }).save(new Map([['legacy', v1('legacy', 'codex-1')]]));
+// The seat now runs PLACE, which never claimed "legacy" (it only mentioned it).
+const f = instance([pane('codex-1', SID_PLACE, 'resumed'), pane('codex-2', SID_ASSEM, 'resumed')]);
+ok(f._resolveAlias('legacy') === null, 'not bound before its transcript is checked');
+await tick();
+ok(f._resolveAlias('legacy') === null, 'not bound to a seat whose session never claimed it');
+ok(!JSON.parse(fs.readFileSync(storeFile(), 'utf8')).claims.legacy, 'and the false record is dropped from disk');
+
+console.log('7. a v1 record whose seat-holder did claim it upgrades to v2');
+new AliasStore({ cwd: process.cwd() }).save(new Map([['legacy', v1('legacy', 'codex-1')]]));
+const g7 = instance([pane('codex-1', SID_ASSEM, 'resumed'), pane('codex-2', SID_PLACE, 'resumed')]);
+g7._resolveAlias('legacy');
+await tick();
+ok(g7._resolveAlias('legacy') === 'codex-1', 'bound once ASSEM\'s transcript shows the claim');
+ok(JSON.parse(fs.readFileSync(storeFile(), 'utf8')).claims.legacy.agentSessionId === SID_ASSEM,
+  'and stamped with ASSEM\'s session');
+const g7b = instance([pane('codex-1', SID_PLACE, 'resumed'), pane('codex-2', SID_ASSEM, 'resumed')]);
+ok(g7b._resolveAlias('legacy') === 'codex-2', 'from then on it follows the session, not the seat');
+
+console.log('7b. a v1 record on a seat with no trusted session stays unbound');
+new AliasStore({ cwd: process.cwd() }).save(new Map([['legacy2', v1('legacy2', 'codex-1')]]));
 const h = instance([pane('codex-1', SID_ASSEM, 'guessed')]);
-ok(h._resolveAlias('legacy2') === 'codex-1', 'binds by seat as before');
-ok(!JSON.parse(fs.readFileSync(storeFile(), 'utf8')).claims.legacy2.agentSessionId,
-  'no guessed session written into the record');
+h._resolveAlias('legacy2');
+await tick();
+ok(h._resolveAlias('legacy2') === null, 'nothing to prove the claim with: unbound');
+ok(!!JSON.parse(fs.readFileSync(storeFile(), 'utf8')).claims.legacy2,
+  'but the record is kept for a later boot to settle');
+const free = h._claimAlias('codex-1', 'legacy2');
+ok(free.ok && free.tookOverStaleClaim === 'codex-1', 'and another agent may claim it, reported as a takeover');
+process.env.HOME = realHome;
+fs.rmSync(fakeHome, { recursive: true, force: true });
 
 console.log('8. provenance survives a save/restore round-trip');
 const saved = pane('codex-1', SID_PLACE, 'guessed').toJSON();
@@ -114,3 +147,4 @@ ok(Agent.fromJSON(pane('codex-1', SID_PLACE, 'fd').toJSON()).identitySessionId =
 fs.rmSync(tmpRoot, { recursive: true, force: true });
 console.log(`\n${failed === 0 ? 'OK' : 'FAILED'}: ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);
+})();

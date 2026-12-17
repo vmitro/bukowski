@@ -22,7 +22,7 @@ const { resolvePaneAgent } = require('../utils/procTree');
  * Communication is via Unix socket in /tmp/bukowski-mcp-<pid>.sock
  */
 const { AliasStore } = require('./AliasStore');
-const { readSessionTitle } = require('../utils/agentSessions');
+const { readSessionTitle, transcriptClaimsAlias } = require('../utils/agentSessions');
 
 class MCPServer extends EventEmitter {
   constructor(session, fipaHub, ipcHub, dashboardStore = null) {
@@ -1776,10 +1776,11 @@ class MCPServer extends EventEmitter {
    * ephemeral, so a permuted or hand-rebuilt save cannot move a name onto
    * another conversation. A binding whose agent has moved on to a different
    * session (e.g. /clear) is dropped: the alias ended with its session.
-   * A v1 record (no session) binds by seat as before, and is stamped with the
-   * holder's session on that first bind if it is trusted, so v1 files upgrade
-   * themselves in one boot. A bridge seat's id churns (bug-26) and it has no
-   * session yet, so its old record never rebinds and it re-claims instead.
+   * A record with no session (v1, or a claim made from a seat with no trusted
+   * session) is NOT bound by seat: the seat may since have been handed to
+   * another conversation, which is how CORE inherited azra-app (bug-42). It
+   * binds only once _verifyLegacy finds the claim in the transcript of the
+   * session now on that seat, and is then stamped with that session.
    *
    * Cheap: both maps hold a handful of entries. Called from the read paths
    * rather than on a timer so there is no window where a restored name is
@@ -1796,6 +1797,10 @@ class MCPServer extends EventEmitter {
       } else if (bound) {
         continue;
       }
+      if (!rec.agentSessionId) {
+        if (this._verifyLegacy(alias, rec) === false) { this.persistedAliases.delete(alias); dirty = true; }
+        continue;
+      }
       const holder = this._liveHolderOf(rec);
       if (!holder) continue;
       // Never let a record resurrect a name that is now a real agent id or a
@@ -1806,16 +1811,57 @@ class MCPServer extends EventEmitter {
         continue;
       }
       this.agentAliases.set(alias, holder);
-      if (rec.agentSessionId) {
-        rec.agentId = holder;  // refresh the display hint
-      } else {
-        rec.agentSessionId = this._identitySessionOf(holder);  // v1 -> v2
-      }
+      rec.agentId = holder;  // refresh the display hint
       rec.lastSeen = Date.now();
       dirty = true;
       this.emit('agent:alias', { agentId: holder, alias, restored: true });
     }
     if (dirty) this.aliasStore.save(this.persistedAliases);
+  }
+
+  /**
+   * Settle a record that carries no session (bug-42). Its seat is only a
+   * hint: ask the transcript of the session running on that seat now whether
+   * it ever claimed this name. Proven → stamp the session (v1 → v2) and the
+   * next rebind binds it; disproven → the record is dropped; no trusted
+   * session or no transcript → it stays unbound until the TTL ends it.
+   * Transcripts reach >1 GB, so the scan is async and the name stays unbound
+   * meanwhile — late is safe, wrong is not.
+   *
+   * Returns false when the record is already known to be false (drop it),
+   * otherwise undefined.
+   * @private
+   */
+  _verifyLegacy(alias, rec) {
+    this._legacyVerdicts ??= new Map();  // alias|seat|session -> true|false|null|'pending'
+    const seat = rec.agentId;
+    const agent = seat ? this.session?.getAgent?.(seat) : null;
+    const sid = agent?.identitySessionId || null;
+    if (!sid) return undefined;
+    const key = `${alias}|${seat}|${sid}`;
+    const verdict = this._legacyVerdicts.get(key);
+    if (verdict === false) return false;
+    if (verdict !== undefined) return undefined;
+    this._legacyVerdicts.set(key, 'pending');
+    const cwd = agent.cwd || this.session?.cwd || process.cwd();
+    transcriptClaimsAlias(agent.type, cwd, sid, alias).then((claimed) => {
+      this._legacyVerdicts.set(key, claimed);
+      const cur = this.persistedAliases.get(alias);
+      // Only act on the record we judged, and only while that session still
+      // holds that seat.
+      if (cur !== rec || this._identitySessionOf(seat) !== sid) return;
+      if (claimed === true) {
+        rec.agentSessionId = sid;
+        this.aliasStore.save(this.persistedAliases);
+        this._rebindPersisted();
+      } else if (claimed === false) {
+        this.persistedAliases.delete(alias);
+        this.aliasStore.save(this.persistedAliases);
+        this.emit('agent:alias_dropped', { alias, seat, agentSessionId: sid,
+          reason: 'seat-keyed record not claimed by the session now on that seat (bug-42)' });
+      }
+    }, () => this._legacyVerdicts.set(key, null));
+    return undefined;
   }
 
   /** Record a live claim durably, refreshing its TTL. @private */
@@ -1868,8 +1914,9 @@ class MCPServer extends EventEmitter {
 
   /** The live agent a persisted record belongs to right now, or null. @private */
   _liveHolderOf(rec) {
-    if (rec.agentSessionId) return this._agentBySession(rec.agentSessionId);
-    return rec.agentId && this._agentExists(rec.agentId) ? rec.agentId : null;
+    // A record without a session has no holder until _verifyLegacy proves one;
+    // its seat says nothing about who runs there now (bug-42).
+    return rec.agentSessionId ? this._agentBySession(rec.agentSessionId) : null;
   }
 
   /** Is this persisted record this agent's own claim? @private */

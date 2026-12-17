@@ -386,7 +386,86 @@ function readSessionTitle(agentType, cwd, sessionId) {
   return null;
 }
 
+/** The transcript file of one agent session, or null if none is found. */
+async function findTranscript(agentType, cwd, sessionId) {
+  if (!sessionId || !/^[0-9a-f-]{8,64}$/i.test(sessionId)) return null;
+  const home = os.homedir();
+  if (agentType === 'claude') {
+    for (const d of new Set([escapePathForClaude(cwd), cwd.replace(/[^a-zA-Z0-9]/g, '-')])) {
+      const file = path.join(home, '.claude', 'projects', d, `${sessionId}.jsonl`);
+      if (fs.existsSync(file)) return file;
+    }
+    return null;
+  }
+  if (agentType === 'codex') {
+    // rollout-<date>-<id>.jsonl under sessions/YYYY/MM/DD (or archived_sessions).
+    const suffix = `-${sessionId}.jsonl`;
+    const walk = async (dir, depth) => {
+      let ents;
+      try { ents = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return null; }
+      for (const e of ents) {
+        if (e.isFile() && e.name.endsWith(suffix)) return path.join(dir, e.name);
+      }
+      if (depth === 0) return null;
+      for (const e of ents.filter((x) => x.isDirectory()).reverse()) {
+        const hit = await walk(path.join(dir, e.name), depth - 1);
+        if (hit) return hit;
+      }
+      return null;
+    };
+    return (await walk(path.join(home, '.codex', 'sessions'), 3))
+      || (await walk(path.join(home, '.codex', 'archived_sessions'), 0));
+  }
+  return null;
+}
+
+// A register_agent tool call as each CLI writes it. Only the structured call
+// record counts: the name appearing in conversation text ("run register_agent
+// alias X") is not a claim.
+const CLAIM_PATTERNS = {
+  claude: /"name":"[^"]*register_agent","input":(\{[^{}]*\})/g,
+  codex: /"tool":"register_agent","arguments":(\{[^{}]*\})/g,
+};
+
+/**
+ * Did this agent session itself call register_agent with this alias? (bug-42)
+ * Resolves true/false, or null when there is no transcript to ask. Streams:
+ * transcripts reach >1 GB, and this runs inside the multiplexer process.
+ */
+async function transcriptClaimsAlias(agentType, cwd, sessionId, alias) {
+  const re = CLAIM_PATTERNS[agentType];
+  if (!re) return null;
+  const file = await findTranscript(agentType, cwd, sessionId);
+  if (!file) return null;
+  const want = String(alias).toLowerCase();
+  const check = (line) => {
+    if (!line.includes('register_agent') || !line.toLowerCase().includes(want)) return false;
+    for (const m of line.matchAll(re)) {
+      try {
+        const args = JSON.parse(m[1]);
+        if (String(args.alias || '').trim().toLowerCase() === want) return true;
+      } catch { /* not a parseable call */ }
+    }
+    return false;
+  };
+  return new Promise((resolve) => {
+    let carry = '';
+    let done = false;
+    const stream = fs.createReadStream(file, { encoding: 'utf8', highWaterMark: 1 << 20 });
+    const finish = (v) => { if (!done) { done = true; stream.destroy(); resolve(v); } };
+    stream.on('data', (chunk) => {
+      const lines = (carry + chunk).split('\n');
+      carry = lines.pop();
+      if (lines.some(check)) finish(true);
+    });
+    stream.on('end', () => finish(check(carry)));
+    stream.on('error', () => finish(null));
+  });
+}
+
 module.exports = {
+  findTranscript,
+  transcriptClaimsAlias,
   readSessionTitle,
   getSessionDir,
   extractSessionId,
