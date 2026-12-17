@@ -513,6 +513,7 @@ function liveClaudeSessions() {
 }
 
 module.exports = {
+  procStartTime,
   readClaudeLiveSession,
   liveClaudeSessions,
   findTranscript,

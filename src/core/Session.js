@@ -5,6 +5,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const EventEmitter = require('events');
+const { procStartTime } = require('../utils/agentSessions');
 
 // Default session directory
 const DEFAULT_SESSION_DIR = path.join(os.homedir(), '.config', 'bukowski', 'sessions');
@@ -59,7 +60,11 @@ class Session extends EventEmitter {
       focusedPaneId: this.focusedPaneId,
       createdAt: this.createdAt,
       updatedAt: this.updatedAt,
-      conversations: conversationManager?.toJSON() ?? []
+      conversations: conversationManager?.toJSON() ?? [],
+      // Which process writes this file, so ops tooling (refresh-fleet) finds an
+      // instance's live save by pid rather than by guessing from agent ids.
+      // procStart guards against pid reuse. Not read back on restore.
+      writer: { pid: process.pid, procStart: procStartTime(process.pid) }
     };
   }
 
