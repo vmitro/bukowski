@@ -244,7 +244,7 @@ class MCPServer extends EventEmitter {
       },
       {
         name: 'list_agents',
-        description: 'List every addressable agent: local session agents, external bridge clients, and federated peers. Address an agent by any name in its `aliases` — self-chosen names (register_agent alias) come first and are the stable way to reach it — or by its `id`, which for an external client changes whenever its bridge restarts. A session agent also answers to its federated `claude-<host>-N` form. A federated entry carries `kind`: "pane" reaches its SCREEN (and, on a codex box without pane binding, a queue nothing drains), "seat" reaches the queue its tools poll (but raises no notification for codex), "room" is a chat room with no per-agent queue; null means the owning box is too old to say, so do not assume. Anything not listed here is not routable.',
+        description: 'List every addressable agent: local session agents, external bridge clients, and federated peers. Address an agent by any name in its `aliases` — self-chosen names (register_agent alias) come first and are the stable way to reach it — or by its `id`, which for an external client changes whenever its bridge restarts. A session agent also answers to its federated `claude-<host>-N` form. A federated entry carries `kind`: "pane" reaches its SCREEN (and, on a codex box without pane binding, a queue nothing drains), "seat" reaches the queue its tools poll (but raises no notification for codex), "room" is a chat room with no per-agent queue; null means the owning box is too old to say, so do not assume. Anything not listed here is not routable. Your own row carries `self: true` (whoami gives the full picture).',
         inputSchema: {
           type: 'object',
           properties: {}
@@ -309,7 +309,8 @@ class MCPServer extends EventEmitter {
       },
       ...require('./dashboardTools').DASHBOARD_TOOLS,
       ...require('./eventTools').EVENT_TOOLS,
-      ...require('./userTools').USER_TOOLS
+      ...require('./userTools').USER_TOOLS,
+      ...require('./identityTools').IDENTITY_TOOLS
     ];
   }
 
@@ -829,7 +830,8 @@ class MCPServer extends EventEmitter {
             title: a.agentSessionId
               ? readSessionTitle(a.type, this.session.cwd || process.cwd(), a.agentSessionId)
               : null,
-            source: 'session'
+            source: 'session',
+            ...(a.id === callerAgentId ? { self: true } : {})
           };
         });
 
@@ -844,7 +846,8 @@ class MCPServer extends EventEmitter {
           // federates under that same name — the only other spelling it can
           // have is a name it chose for itself.
           aliases: this._aliasesOf(a.id),
-          source: 'external'
+          source: 'external',
+          ...(a.id === callerAgentId ? { self: true } : {})
         }));
 
         // Agents living in other bukowski instances, reachable via
@@ -991,15 +994,7 @@ class MCPServer extends EventEmitter {
           if (aliasResult?.ok) this.federationHub?.resyncRoster?.();
         }
 
-        const federatedId = this.federationHub?.federatedIdFor?.(callerAgentId) || null;
-        const routable = [...this._aliasesOf(callerAgentId), callerAgentId];
-        if (federatedId && federatedId !== callerAgentId) routable.push(federatedId);
-        // A name of ours that resolves to a DIFFERENT local agent is shadowed:
-        // sends to it reach that agent, not this one (bug-21).
-        const shadowed = routable.filter((id) => {
-          const local = this.federationHub?.resolveLocalAlias?.(id) || null;
-          return !!local && local !== id && local !== callerAgentId;
-        });
+        const { routable, shadowed } = this._routableNames(callerAgentId);
         return {
           registered: true,
           agentId: callerAgentId,
@@ -1015,6 +1010,56 @@ class MCPServer extends EventEmitter {
             warning: `${shadowed.join(', ')} resolve(s) to a different agent on this `
               + 'instance and will not reach you — do not advertise it (bug-21).',
           } : {}),
+        };
+      }
+
+      case 'whoami': {
+        // The server's view of the caller, which is the only one that routes.
+        // An agent restored into a hand-rebuilt session kept introducing itself
+        // by the seat it remembered — CORE announcing claude-2 while the
+        // server knew it as claude-1 — and nothing it could call said
+        // otherwise (bug-44).
+        if (!callerAgentId) {
+          return {
+            id: null,
+            reason: 'This connection has no identity. The bridge is assigned one '
+              + 'during its MCP initialize handshake; check ~/.bukowski/bridge.log.',
+          };
+        }
+        this._rebindPersisted();
+        const pane = this.session.getAgent?.(callerAgentId) || null;
+        const ext = pane ? null : this.externalAgents.get(callerAgentId) || null;
+        const federatedId = this.federationHub?.federatedIdFor?.(callerAgentId) || null;
+        const { routable, shadowed } = this._routableNames(callerAgentId);
+        const cwd = this.session.cwd || process.cwd();
+        return {
+          id: callerAgentId,
+          source: pane ? 'session' : ext ? 'external' : 'unknown',
+          type: pane?.type || ext?.type || null,
+          paneName: pane?.name || null,
+          federatedId,
+          aliases: this._aliasesOf(callerAgentId),
+          routableAs: routable.filter((id) => !shadowed.includes(id)),
+          ...(shadowed.length ? {
+            shadowed,
+            warning: `${shadowed.join(', ')} resolve(s) to a different agent on this `
+              + 'instance and will not reach you — do not advertise it (bug-21).',
+          } : {}),
+          // The CLI's own session: the one identity that survives seat churn
+          // (ADR 0003). Its source says whether it was observed or guessed.
+          agentSessionId: pane?.agentSessionId || null,
+          agentSessionIdSource: pane?.sessionIdSource || null,
+          title: pane?.agentSessionId
+            ? readSessionTitle(pane.type, cwd, pane.agentSessionId)
+            : null,
+          instance: {
+            host: this.federationHub?.host || ext?.host || null,
+            machineHost: this.federationHub?.machineHost || null,
+            sessionId: this.session.id || null,
+            sessionName: this.session.name || null,
+            cwd,
+            pid: process.pid,
+          },
         };
       }
 
@@ -1880,6 +1925,23 @@ class MCPServer extends EventEmitter {
    * Get all external agents
    * @returns {Object[]}
    */
+  /**
+   * Every name that routes to agentId, and those of them that a DIFFERENT
+   * local agent answers to — sends to a shadowed name reach that agent, not
+   * this one (bug-21). Self-chosen aliases first.
+   * @private
+   */
+  _routableNames(agentId) {
+    const federatedId = this.federationHub?.federatedIdFor?.(agentId) || null;
+    const routable = [...this._aliasesOf(agentId), agentId];
+    if (federatedId && federatedId !== agentId) routable.push(federatedId);
+    const shadowed = routable.filter((id) => {
+      const local = this.federationHub?.resolveLocalAlias?.(id) || null;
+      return !!local && local !== id && local !== agentId;
+    });
+    return { routable, shadowed };
+  }
+
   getExternalAgents() {
     return Array.from(this.externalAgents.entries()).map(([id, info]) => ({
       id,
