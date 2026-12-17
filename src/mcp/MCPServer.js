@@ -8,7 +8,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { hostFromCwd } = require('../utils/host');
 const { isPidRunning } = require('./socketDiscovery');
-const { resolvePaneAgent } = require('../utils/procTree');
+const { resolvePaneAgent, parseStat } = require('../utils/procTree');
 
 /**
  * MCPServer
@@ -93,6 +93,10 @@ class MCPServer extends EventEmitter {
     // Stable identity for external bridges across reconnects: <type,host,bridge
     // pid> -> the id already assigned to it. See _assignAgentId.
     this.externalAgentKeys = new Map();
+    // One external CLI runs two bridges — tools and the channel plugin — as
+    // siblings. <type,host,parent pid> -> { agentId, roles } lets the second
+    // role join the first one's seat instead of minting another (bug-43).
+    this.externalOwners = new Map();
     // Self-chosen addressable names: alias -> agentId. The only identity on
     // this box that an agent controls and that survives its seat changing.
     // See _claimAlias.
@@ -487,7 +491,7 @@ class MCPServer extends EventEmitter {
           // External agent via bridge - assign a unique ID. Host segment comes
           // from the bridge's cwd basename so a claude REPL in ~/azra shows up
           // as claude-azra-1; legacy bridges with no cwd land as claude-ext-1.
-          assignedId = this._assignAgentId(params.agentType, socket, params.cwd, params.pid);
+          assignedId = this._assignAgentId(params.agentType, socket, params.cwd, params.pid, params.role);
         }
 
         clientState.agentId = assignedId;
@@ -1553,10 +1557,13 @@ class MCPServer extends EventEmitter {
    * @param {string} [cwd] - Bridge's cwd; basename becomes the host segment
    * @param {number} [bridgePid] - The bridge's own pid; makes the id stable
    *   across reconnects of the same bridge process
+   * @param {string} [role] - 'channel' for the channel-plugin bridge, else tools
    * @returns {string} Assigned agent ID
    */
-  _assignAgentId(agentType, socket, cwd, bridgePid) {
+  _assignAgentId(agentType, socket, cwd, bridgePid, role) {
     const host = hostFromCwd(cwd);
+    const roleKey = role === 'channel' ? 'channel' : 'tools';
+    this.externalOwners ||= new Map();
 
     // An external bridge keeps its name across reconnects.
     //
@@ -1575,7 +1582,21 @@ class MCPServer extends EventEmitter {
     // inherit an id from a long-dead bridge with the same type and origin
     // directory, which is the same seat it would have been given anyway.
     const key = bridgePid ? `${agentType}-${host}-pid${bridgePid}` : null;
-    const existing = key ? this.externalAgentKeys.get(key) : null;
+    let existing = key ? this.externalAgentKeys.get(key) : null;
+
+    // A claude REPL outside any pane starts the tools bridge and the channel
+    // bridge as siblings; keyed per bridge they became claude-x-1 and
+    // claude-x-2, and pushes went to a seat nobody's tools answered as
+    // (bug-43). They share the CLI as parent, so the other role joins the seat
+    // already held under that parent. The same role twice under one parent is
+    // a parent hosting several agents (codex's app-server daemon): those stay
+    // apart.
+    const parentPid = bridgePid ? parseStat(bridgePid)?.ppid : null;
+    const ownerKey = parentPid > 1 ? `${agentType}-${host}-ppid${parentPid}` : null;
+    const owner = ownerKey ? this.externalOwners.get(ownerKey) : null;
+    if (!existing && owner && !owner.roles.has(roleKey) && isPidRunning(parentPid)) {
+      existing = owner.agentId;
+    }
 
     const agentId = existing || (() => {
       // Counter is per <type, host> so each origin directory has its own n,
@@ -1594,20 +1615,40 @@ class MCPServer extends EventEmitter {
       return candidate;
     })();
     if (key) this.externalAgentKeys.set(key, agentId);
+    if (ownerKey) {
+      const o = this.externalOwners.get(ownerKey);
+      if (o && o.agentId === agentId) o.roles.add(roleKey);
+      else this.externalOwners.set(ownerKey, { agentId, roles: new Set([roleKey]) });
+    }
 
-    // Track the external agent
-    this.externalAgents.set(agentId, {
-      type: agentType,
-      host,
-      registeredAt: Date.now(),
-      socket
-    });
+    // Track the external agent. The tools bridge is the agent's voice; a
+    // channel bridge joining a live seat must not take its socket over.
+    const prior = this.externalAgents.get(agentId);
+    if (!(roleKey === 'channel' && prior && prior.socket !== socket && !prior.socket.destroyed)) {
+      this.externalAgents.set(agentId, {
+        type: agentType,
+        host,
+        registeredAt: prior?.registeredAt || Date.now(),
+        socket
+      });
+    }
 
     // Clean up when socket closes
     socket.once('close', () => {
+      const o = ownerKey ? this.externalOwners.get(ownerKey) : null;
+      if (o && o.agentId === agentId) {
+        o.roles.delete(roleKey);
+        if (!o.roles.size || !isPidRunning(parentPid)) this.externalOwners.delete(ownerKey);
+      }
       // A reconnect can land before the old socket's close is delivered; that
       // close must not evict the live registration that replaced it.
       if (this.externalAgents.get(agentId)?.socket !== socket) return;
+      // The seat lives on while its sibling bridge is still connected.
+      const sibling = [...this.clients].find(([s, st]) => s !== socket && !s.destroyed && st.agentId === agentId);
+      if (sibling) {
+        this.externalAgents.get(agentId).socket = sibling[0];
+        return;
+      }
       this.externalAgents.delete(agentId);
       // Hold the name only while the bridge that earned it is still alive —
       // a dropped link is temporary, a dead process is not.
