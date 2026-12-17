@@ -39,6 +39,8 @@ scripts=(
   "$here/32-federated-aliases.js"
   "$here/33-alias-persistence.js"
   "$here/39-alias-follows-session.js"
+  "$here/40-whoami.js"
+  "$here/41-live-session-id.js"
   "$here/19-stale-federated-roster.js"
   "$here/03-federation.js"
   "$here/09-external-agent-federation.js"

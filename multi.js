@@ -40,7 +40,7 @@ const { ConversationList } = require('./src/ui/ConversationList');
 const { ConversationPicker } = require('./src/ui/ConversationPicker');
 const { LayoutNode } = require('./src/layout/LayoutNode');
 const { RegisterManager } = require('./src/input/RegisterManager');
-const { findLatestSession } = require('./src/utils/agentSessions');
+const { findLatestSession, liveClaudeSessions } = require('./src/utils/agentSessions');
 const { OverlayManager } = require('./src/ui/OverlayManager');
 const { MCPServer } = require('./src/mcp/MCPServer');
 const { PeerRegistry } = require('./src/federation/PeerRegistry');
@@ -1876,15 +1876,25 @@ terminal.registerSignalHandlers();
     // Sort agents by spawnedAt so earlier agents get first pick
     const agents = session.getAllAgents().sort((a, b) => (a.spawnedAt || 0) - (b.spawnedAt || 0));
 
+    // Sessions held by claude processes outside this instance (an external
+    // REPL in the same cwd, another instance's panes) are never ours to guess.
+    const ownPids = new Set(agents.flatMap((a) => (a.pty ? a._descendantPids?.() || [] : [])));
+    for (const [pid, sid] of liveClaudeSessions()) if (!ownPids.has(pid)) assignedIds.add(sid);
+
     for (const agent of agents) {
-      // Codex can't be scraped (it prints no per-session resume id) and must not be
-      // mtime-guessed either — with several codex panes, both land on the same
-      // session and one agent restores onto the other's conversation. Ask the kernel
-      // which rollout file THIS agent's process holds open.
-      if (agent.type === 'codex' && typeof agent.resolveCodexSessionId === 'function') {
-        const codexId = agent.resolveCodexSessionId();
-        if (codexId && !assignedIds.has(codexId)) {
-          agent.setSessionId(codexId, 'fd');
+      // Ask the live process which session it runs, every pass: codex via the
+      // rollout fd it holds, claude via its ~/.claude/sessions/<pid>.json. This
+      // outranks anything scraped, resumed or guessed earlier — a restore can
+      // resume the wrong id and a scrape can match any `--resume <uuid>` text
+      // on screen (bug-45). Codex prints no per-session id, so mtime guessing
+      // lands several codex panes on one session; the fd is its only truth.
+      if (agent.pty && typeof agent.resolveLiveSessionId === 'function') {
+        const liveId = agent.resolveLiveSessionId();
+        if (liveId && !assignedIds.has(liveId)) {
+          if (liveId !== agent.agentSessionId || agent.sessionIdSource === 'guessed' || !agent.sessionIdSource) {
+            agent.setSessionId(liveId, agent.type === 'codex' ? 'fd' : 'registry');
+          }
+          agent.sessionIdCaptured = true;
         }
       }
 

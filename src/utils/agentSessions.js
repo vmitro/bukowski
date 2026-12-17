@@ -463,7 +463,58 @@ async function transcriptClaimsAlias(agentType, cwd, sessionId, alias) {
   });
 }
 
+// Start time of a process in clock ticks (field 22 of /proc/<pid>/stat), or
+// null. comm (field 2) may contain spaces and parens, so split after the last ')'.
+function procStartTime(pid) {
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The session a live claude process is running right now (bug-45). Claude
+ * registers each interactive process in ~/.claude/sessions/<pid>.json and
+ * keeps sessionId current; that beats both scraping (any `--resume <uuid>`
+ * text on screen matched) and mtime guessing (a sibling REPL in the same cwd
+ * won). procStart must match /proc, or the file belongs to a dead process
+ * whose pid was reused. Returns the uuid or null.
+ */
+function readClaudeLiveSession(pid) {
+  let rec;
+  try {
+    rec = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude', 'sessions', `${pid}.json`), 'utf8'));
+  } catch {
+    return null;
+  }
+  if (!rec || typeof rec.sessionId !== 'string') return null;
+  if (rec.procStart != null && String(rec.procStart) !== procStartTime(pid)) return null;
+  return rec.sessionId;
+}
+
+/** Every live claude process's session: Map<pid, sessionId>. */
+function liveClaudeSessions() {
+  const out = new Map();
+  let files;
+  try {
+    files = fs.readdirSync(path.join(os.homedir(), '.claude', 'sessions'));
+  } catch {
+    return out;
+  }
+  for (const f of files) {
+    const m = f.match(/^(\d+)\.json$/);
+    if (!m) continue;
+    const sid = readClaudeLiveSession(Number(m[1]));
+    if (sid) out.set(Number(m[1]), sid);
+  }
+  return out;
+}
+
 module.exports = {
+  readClaudeLiveSession,
+  liveClaudeSessions,
   findTranscript,
   transcriptClaimsAlias,
   readSessionTitle,

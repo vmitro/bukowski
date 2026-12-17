@@ -4,6 +4,7 @@ const fs = require('fs');
 const pty = require('node-pty');
 const { Terminal } = require('@xterm/headless');
 const { SerializeAddon } = require('@xterm/addon-serialize');
+const { readClaudeLiveSession } = require('../utils/agentSessions');
 
 const UUID_RE = '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})';
 // Patterns agents print when they display their own resume command — most reliable
@@ -54,6 +55,7 @@ class Agent {
     this.agentSessionId = config.agentSessionId || null;  // Agent's own session ID (for resume)
     // Where agentSessionId came from (ADR 0003): 'minted' (we passed --session-id),
     // 'scraped' (the CLI printed it), 'fd' (the process holds the transcript open),
+    // 'registry' (claude's ~/.claude/sessions/<pid>.json names it),
     // 'resumed' (we passed --resume with a trusted id), 'guessed' (newest
     // transcript by mtime). Only a non-guessed id may carry an alias.
     this.sessionIdSource = this.agentSessionId ? (config.sessionIdSource || null) : null;
@@ -83,7 +85,10 @@ class Agent {
     if (this.pty) this.kill();
 
     this.spawnedAt = Date.now();
-    this.sessionIdCaptured = false;
+    // A minted/resumed id set just before spawn stays trusted; resetting it
+    // sent restored panes back to mtime guessing (bug-45).
+    this.sessionIdCaptured = !!this.agentSessionId && !!this.sessionIdSource && this.sessionIdSource !== 'guessed';
+    this._liveSessionId = null;
     this._sessionIdScanBuffer = '';
 
     // Use pane height as virtual terminal size (agents adapt output to fit)
@@ -162,6 +167,11 @@ class Agent {
     this._sessionIdScanBuffer = (this._sessionIdScanBuffer + clean).slice(-2000);
     const match = this._sessionIdScanBuffer.match(pattern);
     if (match && match[1] !== this.agentSessionId) {
+      // Any `--resume <uuid>` on screen matches — a command the agent showed,
+      // a sibling's cmdline. When the process could be asked who it is, only
+      // its own id counts (bug-45: the hub pane adopted blcad CORE's session).
+      const live = this.resolveLiveSessionId() || this._liveSessionId;
+      if (live && live !== match[1]) { this._sessionIdScanBuffer = ''; return; }
       this.setSessionId(match[1], 'scraped');
     }
   }
@@ -172,11 +182,10 @@ class Agent {
   // Walks the pty's descendants because the rollout handle lives on the native
   // codex binary, not the node wrapper that the pty spawns.
   // Linux-only; returns null anywhere else (caller keeps whatever it had).
-  resolveCodexSessionId() {
-    if (this.type !== 'codex') return null;
+  // The pty's process and its descendants (Linux /proc), root first.
+  _descendantPids() {
     const rootPid = this.pty && this.pty.pid;
-    if (!rootPid) return null;
-
+    if (!rootPid) return [];
     const pids = [];
     const seen = new Set();
     const walk = (pid, depth) => {
@@ -192,6 +201,13 @@ class Agent {
       for (const k of kids.split(/\s+/).filter(Boolean)) walk(Number(k), depth + 1);
     };
     walk(rootPid, 0);
+    return pids;
+  }
+
+  resolveCodexSessionId() {
+    if (this.type !== 'codex') return null;
+    const pids = this._descendantPids();
+    if (pids.length === 0) return null;
 
     // One process can hold several rollout handles (stale ones from earlier
     // sessions, plus any guardian_review thread it spawned). The live session is
@@ -217,6 +233,24 @@ class Agent {
       }
     }
     return best ? best.uuid : null;
+  }
+
+  // Claude's own registry (~/.claude/sessions/<pid>.json) names the session
+  // the live process runs, current across /resume (bug-45).
+  resolveClaudeSessionId() {
+    if (this.type !== 'claude') return null;
+    for (const pid of this._descendantPids()) {
+      const sid = readClaudeLiveSession(pid);
+      if (sid) return sid;
+    }
+    return null;
+  }
+
+  /** The session the live process provably runs, or null if it cannot be asked. */
+  resolveLiveSessionId() {
+    const sid = this.type === 'codex' ? this.resolveCodexSessionId() : this.resolveClaudeSessionId();
+    if (sid) this._liveSessionId = sid;
+    return sid;
   }
 
   resize(cols, rows) {
