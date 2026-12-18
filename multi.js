@@ -1983,6 +1983,7 @@ terminal.registerSignalHandlers();
   // Only `:w` guarded this; autosave and the signal-path sync save did not.
   function prepareSessionForSave() {
     try { session.focusedPaneId = layoutManager.focusedPaneId; } catch { /* ignore */ }
+    try { session.zoomed = layoutManager.isZoomed(); } catch { /* ignore */ }
     let restore = () => {};
     try {
       if (layoutManager.isZoomed && layoutManager.isZoomed() && layoutManager.savedLayout) {
@@ -2088,6 +2089,12 @@ terminal.registerSignalHandlers();
         agent.spawn(pane.bounds.width, pane.bounds.height);
       }
     }
+  }
+
+  // Re-zoom a session saved zoomed. Every agent spawned at its split bounds
+  // first; the resize then grows the zoomed one, as a manual zoom does.
+  if (restoredSession && session.zoomed && layoutManager.findPane(layoutManager.focusedPaneId)) {
+    if (layoutManager.toggleZoom()) handleResize();
   }
 
   // Enter raw mode

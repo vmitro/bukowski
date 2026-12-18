@@ -271,6 +271,7 @@ class CommandExecutor {
 
     // If zoomed, save the unzoomed layout (so restore gets full layout)
     const wasZoomed = this.layoutManager.isZoomed();
+    this.session.zoomed = wasZoomed;
     const zoomedLayout = wasZoomed ? this.session.layout : null;
     if (wasZoomed) {
       this.session.layout = this.layoutManager.savedLayout;

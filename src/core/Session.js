@@ -18,6 +18,7 @@ class Session extends EventEmitter {
     this.agents = new Map();      // agentId -> Agent
     this.layout = null;           // Root LayoutNode (Container or Pane)
     this.focusedPaneId = null;    // Track focused pane for restore
+    this.zoomed = false;          // Focused pane zoomed at save → re-zoom on restore
     this.ipcHub = null;           // IPCHub instance
     this.createdAt = new Date().toISOString();
     this.updatedAt = new Date().toISOString();
@@ -58,6 +59,7 @@ class Session extends EventEmitter {
       agents: Array.from(this.agents.values()).map(a => a.toJSON()),
       layout: this.layout?.toJSON() ?? null,
       focusedPaneId: this.focusedPaneId,
+      zoomed: this.zoomed,
       createdAt: this.createdAt,
       updatedAt: this.updatedAt,
       conversations: conversationManager?.toJSON() ?? [],
@@ -74,6 +76,7 @@ class Session extends EventEmitter {
     session.createdAt = data.createdAt;
     session.updatedAt = data.updatedAt;
     session.focusedPaneId = data.focusedPaneId || null;
+    session.zoomed = !!data.zoomed;
 
     // Restore conversations first (before ChatAgents that depend on them)
     if (conversationManager && data.conversations) {
