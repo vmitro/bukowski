@@ -86,8 +86,18 @@ class CommandExecutor {
         this._save(args, false);
         break;
 
+      // One session file holds every pane, so the -all forms are the same save.
+      case 'wa':
+      case 'wall':
+        this._save(args, false);
+        break;
+
       case 'wq':
       case 'x':
+      case 'wqa':
+      case 'wqall':
+      case 'xa':
+      case 'xall':
         this._save(args, true);
         break;
 
@@ -118,7 +128,8 @@ class CommandExecutor {
         break;
 
       default:
-        // Unknown command - silently ignore
+        // Say so, like vim: a silently ignored :wqa looked like a save.
+        if (command) this.onShowStatusMessage(`E492: Not an editor command: ${command}`);
         break;
     }
   }

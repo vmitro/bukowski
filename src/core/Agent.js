@@ -1,6 +1,8 @@
 // src/core/Agent.js - Agent class with PTY and terminal
 
 const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const pty = require('node-pty');
 const { Terminal } = require('@xterm/headless');
 const { SerializeAddon } = require('@xterm/addon-serialize');
@@ -31,16 +33,44 @@ const ANSI_RE = /\x1b\[[0-9;?]*[a-zA-Z]/g;
 // 4 KiB head read is enough. Returns the source string, or null on any error
 // (unreadable file, truncated head, no match) — caller treats null as "unknown,
 // keep as candidate" so a read glitch never discards a real session.
-const rolloutThreadSource = (p) => {
+// session_meta also carries the cwd the thread was started in; a fork keeps
+// its parent's. { source, cwd }, each null when unknown.
+const rolloutMeta = (p) => {
   try {
     const fd = fs.openSync(p, 'r');
     try {
       const buf = Buffer.alloc(4096);
       const n = fs.readSync(fd, buf, 0, 4096, 0);
-      const m = buf.toString('utf-8', 0, n).match(/"thread_source"\s*:\s*"([^"]+)"/);
-      return m ? m[1] : null;
+      const head = buf.toString('utf-8', 0, n);
+      const src = head.match(/"thread_source"\s*:\s*"([^"]+)"/);
+      const cwd = head.match(/"cwd"\s*:\s*"([^"]*)"/);
+      return { source: src ? src[1] : null, cwd: cwd ? cwd[1] : null };
     } finally { fs.closeSync(fd); }
-  } catch { return null; }
+  } catch { return { source: null, cwd: null }; }
+};
+const rolloutThreadSource = (p) => rolloutMeta(p).source;
+
+// Rollout paths held open by codex processes outside <own> (a Set of pids).
+// A thread another instance is writing is not ours, whatever our fds say.
+const foreignCodexRollouts = (own) => {
+  const held = new Set();
+  let procs;
+  try { procs = fs.readdirSync('/proc'); } catch { return held; }
+  for (const p of procs) {
+    if (!/^\d+$/.test(p) || own.has(Number(p))) continue;
+    let comm = '';
+    try { comm = fs.readFileSync(`/proc/${p}/comm`, 'utf-8'); } catch { continue; }
+    if (!comm.includes('codex')) continue;
+    let fds;
+    try { fds = fs.readdirSync(`/proc/${p}/fd`); } catch { continue; }
+    for (const fd of fds) {
+      try {
+        const t = fs.readlinkSync(`/proc/${p}/fd/${fd}`);
+        if (ROLLOUT_RE.test(t)) held.add(t);
+      } catch {}
+    }
+  }
+  return held;
 };
 
 class Agent {
@@ -218,7 +248,16 @@ class Agent {
     // unresumable id and the agent dies on the next restore. Only user threads
     // (session_meta.thread_source === "user") are resumable, so skip any rollout
     // we can positively identify as non-user and keep the newest user one.
-    let best = null;
+    //
+    // A held rollout is not proof of ownership either (blcad ASSEM, 2026-12-18:
+    // the pane forked azra-agent's thread and saved the fork). Also skip a
+    // rollout started in another cwd (forks keep their parent's) or held by a
+    // codex outside this pane. Newest still wins among the rest: /new and
+    // /resume inside codex leave the old handle open.
+    let cwd = null;
+    try { cwd = fs.readlinkSync(`/proc/${pids[0]}/cwd`); } catch { cwd = process.cwd(); }
+    let foreign = null;
+    const cands = new Map();
     for (const pid of pids) {
       let fds;
       try { fds = fs.readdirSync(`/proc/${pid}/fd`); } catch { continue; }
@@ -226,12 +265,17 @@ class Agent {
         let target;
         try { target = fs.readlinkSync(`/proc/${pid}/fd/${fd}`); } catch { continue; }
         const m = target.match(ROLLOUT_RE);
-        if (!m || (best && m[1] <= best.ts)) continue;
-        const src = rolloutThreadSource(target);
-        if (src && src !== 'user') continue;   // guardian_review etc — not resumable
-        best = { ts: m[1], uuid: m[2] };
+        if (!m || cands.has(m[2])) continue;
+        const meta = rolloutMeta(target);
+        if (meta.source && meta.source !== 'user') continue;   // guardian_review etc — not resumable
+        if (meta.cwd && cwd && meta.cwd !== cwd) continue;
+        if (!foreign) foreign = foreignCodexRollouts(new Set(pids));
+        if (foreign.has(target)) continue;
+        cands.set(m[2], m[1]);
       }
     }
+    let best = null;
+    for (const [uuid, ts] of cands) if (!best || ts > best.ts) best = { ts, uuid };
     return best ? best.uuid : null;
   }
 
@@ -479,6 +523,15 @@ class Agent {
    * 'guessed' is authoritative: capture must not re-derive it from mtimes.
    */
   setSessionId(id, source) {
+    // Every change, with who said so: ASSEM's id was swapped with no trace
+    // of when or by which path (2026-12-18).
+    if ((id || null) !== this.agentSessionId) {
+      const log = process.env.BUKOWSKI_SESSION_ID_LOG || path.join(os.homedir(), '.bukowski', 'session-ids.log');
+      const line = `${new Date().toISOString()} pid=${process.pid} agent=${this.id} type=${this.type}` +
+        ` ${this.agentSessionId || '-'}(${this.sessionIdSource || '-'}) -> ${id || '-'}(${source || '-'})` +
+        ` pty=${(this.pty && this.pty.pid) || '-'} cwd=${process.cwd()}\n`;
+      try { fs.appendFileSync(log, line); } catch {}
+    }
     this.agentSessionId = id || null;
     this.sessionIdSource = id ? source : null;
     this.sessionIdCaptured = !!id && source !== 'guessed';

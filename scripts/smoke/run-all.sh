@@ -42,6 +42,7 @@ scripts=(
   "$here/40-whoami.js"
   "$here/41-live-session-id.js"
   "$here/42-external-bridge-pair.js"
+  "$here/43-codex-foreign-rollout.js"
   "$here/19-stale-federated-roster.js"
   "$here/03-federation.js"
   "$here/09-external-agent-federation.js"
