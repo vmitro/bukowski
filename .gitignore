@@ -10,3 +10,20 @@ PLAN.md
 
 # azra quality-loop ops, local only
 scripts/ops/run_manifest.py
+
+# local agent state, logs, drafts and one-off probes
+*.log
+.agents/
+.claude/
+skills-lock.json
+azra-custodian-*
+claude-unchained/
+findings.md
+devto_*.md
+part2*.md
+exec.sh
+profile_duration.sh
+probe_cursor.cjs
+recover_supervised.cjs
+strace_*.py
+.xterm-cursor-check.tmp.js
