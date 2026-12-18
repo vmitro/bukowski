@@ -4,6 +4,8 @@
 
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
+# Smokes set fake session ids; keep them out of the real log.
+export BUKOWSKI_SESSION_ID_LOG="${BUKOWSKI_SESSION_ID_LOG:-/dev/null}"
 
 # Alias claims are persisted per instance (~/.bukowski/aliases by default).
 # Several tests claim names, so without this the suite writes into the real
