@@ -36,7 +36,9 @@ const { procStartTime } = require(path.join(REPO, 'src', 'utils', 'agentSessions
 const { Agent } = require(path.join(REPO, 'src', 'core', 'Agent'));
 
 const SESSION_DIR = path.join(os.homedir(), '.config', 'bukowski', 'sessions');
-const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+// Autosave runs every 30s; refresh-fleet calls anything older not live.
+const FRESH_MS = 300 * 1000;
+const UUID =/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
 const children = (pid) => {
@@ -121,6 +123,26 @@ function probe(instancePid) {
     if (!best || score > best.score || (score === best.score && m > best.m)) {
       best = { file, id: d.id, name: d.name, score, m, via: stamped ? 'writer' : `${hits} agent ids` };
     }
+  }
+  // An unstamped instance whose save holds wrong ids matches nothing, or an
+  // old file by chance (bug-45: the hub wrote c0de0002 every 30s, claude-1 on
+  // a blcad session, and probe picked a 13-day-old file). Its live file is then
+  // the one fresh unstamped save with exactly its seats; two such → no guess.
+  if (!best || (best.via !== 'writer' && Date.now() - best.m > FRESH_MS)) {
+    const seats = Object.keys(live).sort().join(',');
+    const fresh = [];
+    for (const f of fs.readdirSync(SESSION_DIR)) {
+      if (!f.endsWith('.json')) continue;
+      const file = path.join(SESSION_DIR, f);
+      let d;
+      try { d = JSON.parse(read(file)); } catch { continue; }
+      if (!d || !Array.isArray(d.agents) || d.writer) continue;
+      const m = fs.statSync(file).mtimeMs;
+      if (Date.now() - m > FRESH_MS) continue;
+      const ids = d.agents.filter((a) => ['claude', 'codex', 'gemini'].includes(a.type)).map((a) => a.id).sort().join(',');
+      if (seats && ids === seats) fresh.push({ file, id: d.id, name: d.name, m, via: 'only fresh unstamped save with these seats' });
+    }
+    if (fresh.length === 1) best = fresh[0];
   }
   const out = { live, suspect: [] };
   if (best) {

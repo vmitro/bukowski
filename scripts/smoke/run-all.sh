@@ -47,6 +47,7 @@ scripts=(
   "$here/43-codex-foreign-rollout.js"
   "$here/44-restore-zoom.js"
   "$here/45-seat-instructions.js"
+  "$here/46-probe-unstamped.js"
   "$here/19-stale-federated-roster.js"
   "$here/03-federation.js"
   "$here/09-external-agent-federation.js"
