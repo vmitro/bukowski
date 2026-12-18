@@ -128,7 +128,7 @@ process.on('SIGUSR1', () => {
 // and relaunches the exact command in the same pane (fresh code, same args).
 // cwd must be passed explicitly with -c: respawn-pane starts in the PANE's
 // directory, not ours, and losing it is not cosmetic — the host name is derived
-// from cwd, so every instance restarted this way came back as `sheemeh*`
+// from cwd, so every instance restarted this way came back as `<user>*`
 // instead of azra-agent/meddaemon/projects, changing every agent's federated id
 // and breaking cross-instance addressing fleet-wide. The sidecar then claimed
 // cwd=/home/x, which contains every project directory, so the instance
