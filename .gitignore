@@ -7,3 +7,6 @@ public/
 app.py
 PLAN.md
 *.mkv
+
+# azra quality-loop ops, local only
+scripts/ops/run_manifest.py
