@@ -47,7 +47,7 @@ const call = async (s, tool, args) => s._handleToolCall(tool, args, 'claude-medd
 const last = (s) => s.sent[s.sent.length - 1];
 
 (async () => {
-  const CONV = 'cad8e164-2ea5-4919-82dc-7dc7c923f6c9';
+  const CONV = 'c0de0006-0000-4000-8000-000000000006';
 
   // ── 1. An agree carries its words ────────────────────────────────────────
   {
