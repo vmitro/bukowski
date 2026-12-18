@@ -192,6 +192,20 @@ function agentIdFromArgs(argv = process.argv) {
 
 const ASSIGNED_AGENT_ID = agentIdFromArgs();
 
+/**
+ * MCP `instructions`: the seat this run of the agent holds. A resumed
+ * conversation remembers the seat it had before, and a restore may hand it
+ * another (bug-46: c0de0003 went claude-1 → claude-3 and kept signing as the
+ * old one). The client reads this on every start, so it is always current.
+ */
+function seatInstructions(seat) {
+  const who = seat
+    ? `Your bukowski seat in this run is ${seat}.`
+    : 'You are an external bukowski agent; your seat is assigned on connect.';
+  return `${who} Seat ids are per run: a resumed conversation may show an older one, and this one wins. ` +
+    'Call whoami for your federated id and aliases before signing or addressing yourself.';
+}
+
 // Agent ID assigned by bukowski
 let agentId = null;
 let agentType = null;
@@ -855,7 +869,8 @@ async function handleRequest(request) {
             tools: {},
             experimental: { 'claude/channel': {} }
           },
-          serverInfo: { name: 'bukowski-mcp-bridge', version: '1.0.0' }
+          serverInfo: { name: 'bukowski-mcp-bridge', version: '1.0.0' },
+          instructions: seatInstructions(ASSIGNED_AGENT_ID || process.env.BUKOWSKI_AGENT_ID || null),
         }
       });
       // What the CLIENT told us about itself.
