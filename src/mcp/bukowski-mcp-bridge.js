@@ -227,6 +227,12 @@ let connectedAt = 0;
 // quiet until the next success.
 let downLogged = false;
 let lastDisconnect = null;    // {reason, detail, at, socket} — quoted in diagnostics
+// Tool names the bound instance itself lists, or null until it answered. The
+// static TOOLS are this checkout's; a running instance holds the code it was
+// started with, so a newer bridge advertised tools the instance answered with
+// "Unknown tool" (bug-30).
+let instanceTools = null;
+let instanceToolsAnswered = false;  // asked and answered, list or not
 
 // Pending requests waiting for responses
 const pendingRequests = new Map();
@@ -418,6 +424,26 @@ function ensureConnected(timeoutMs = 1500) {
   });
 }
 
+// Wait up to timeoutMs for the instance's own tool list; false if none came.
+function instanceToolsKnown(timeoutMs) {
+  tryConnectToBukowski();
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const tick = () => {
+      if (instanceTools || instanceToolsAnswered) return resolve(!!instanceTools);
+      if ((!connected && !connecting) || Date.now() - start >= timeoutMs) return resolve(false);
+      setTimeout(tick, 25);
+    };
+    tick();
+  });
+}
+
+function skewText(tool) {
+  const pid = pidFromSocketPath(boundSocketPath);
+  return `bukowski error: the running instance${pid ? ` (pid ${pid})` : ''} does not implement ${tool}. ` +
+    'It runs the code it was started with, older than this bridge; the tool works after that instance restarts.';
+}
+
 /**
  * The line that explains a session going quiet mid-flight.
  *
@@ -516,6 +542,18 @@ function tryConnectToBukowski() {
     if (sessionAgentId) {
       agentId = sessionAgentId;
     }
+
+    instanceTools = null;
+    instanceToolsAnswered = false;
+    const asked = socketPath;
+    sendToSocket({ jsonrpc: '2.0', id: '__tools__', method: 'tools/list' }).then((r) => {
+      if (boundSocketPath !== asked) return;
+      instanceToolsAnswered = true;
+      if (!Array.isArray(r.result?.tools)) return;
+      instanceTools = new Set(r.result.tools.map((t) => t.name));
+      const missing = TOOLS.map((t) => t.name).filter((n) => !instanceTools.has(n));
+      if (missing.length) bridgeLog('tools-skew', { socket: asked, missing: missing.join(','), bug: 'bug-30' });
+    }).catch(() => { instanceToolsAnswered = true; });
   });
 
   socket.on('data', (data) => {
@@ -530,6 +568,7 @@ function tryConnectToBukowski() {
       downLogged = true;
       bridgeLog('connect-failed', { socket: socketPath, via: choice.via, reason: err.code || err.message });
     }
+    instanceTools = null;
     connected = false;
     connecting = false;
     socket = null;
@@ -537,6 +576,7 @@ function tryConnectToBukowski() {
 
   socket.on('close', () => {
     if (connected) logDisconnect('close');
+    instanceTools = null;
     connected = false;
     connecting = false;
     socket = null;
@@ -900,11 +940,13 @@ async function handleRequest(request) {
       return;
 
     case 'tools/list':
-      // Return static tools immediately (don't wait for bukowski). The
-      // channel-only role exposes no tools so it doesn't duplicate the bare
+      // Static tools, narrowed to what the bound instance implements when it
+      // answers within a second (bug-30); no instance → static, no long wait.
+      // The channel-only role exposes no tools so it doesn't duplicate the bare
       // server's fipa_* tools under a second namespace.
       {
-        const tools = CHANNEL_ROLE ? [] : TOOLS;
+        if (!CHANNEL_ROLE) await instanceToolsKnown(1000);
+        const tools = CHANNEL_ROLE ? [] : instanceTools ? TOOLS.filter((t) => instanceTools.has(t.name)) : TOOLS;
         sendToStdout({ jsonrpc: '2.0', id, result: { tools } });
         // The one line that says whether a client ever asked, and what it was
         // handed. A client that caches this answer for the lifetime of its
@@ -913,6 +955,7 @@ async function handleRequest(request) {
         // nothing after it (tip-13).
         bridgeLog('tools-list', {
           count: tools.length,
+          hidden: instanceTools && !CHANNEL_ROLE ? TOOLS.length - tools.length : undefined,
           agent: agentId,
           connected,
           socket: boundSocketPath,
@@ -926,7 +969,9 @@ async function handleRequest(request) {
     case 'tools/call':
       // Forward to bukowski, reconnecting first if the link dropped (an
       // instance restart used to strand the bridge for good).
-      if (connected || await ensureConnected()) {
+      if ((connected || await ensureConnected()) && instanceTools && !instanceTools.has(params?.name)) {
+        sendToStdout({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: skewText(params?.name) }], isError: true } });
+      } else if (connected) {
         try {
           const augmentedParams = { ...params };
           if (agentId && augmentedParams.arguments) {
@@ -952,7 +997,8 @@ async function handleRequest(request) {
           if (response.result) {
             sendToStdout({ jsonrpc: '2.0', id, result: response.result });
           } else if (response.error) {
-            const msg = response.error.message || JSON.stringify(response.error);
+            const raw = response.error.message || JSON.stringify(response.error);
+            const msg = /^Unknown tool: /.test(raw) ? skewText(params?.name) : raw;
             sendToStdout({
               jsonrpc: '2.0',
               id,
