@@ -174,9 +174,6 @@ class FIPAHub extends EventEmitter {
     // seat of that number, so one seat could also appear twice in its own
     // thread, bare from its send and federated from the inbound copy (bug-32).
     //
-    // SENDER only. The receiver keeps the name the caller addressed, because
-    // that name is what IPCHub routes on; receiver identity is bug-33.
-    //
     // The IPC-level `from` stays LOCAL below: IPCHub routes and skips
     // broadcast echoes by local id, and its handoff branch federates `from`
     // itself for the wire.
@@ -186,9 +183,18 @@ class FIPAHub extends EventEmitter {
       message.sender.name = federatedSender;
     }
 
+    // Routing takes the receiver names as addressed (IPCHub routes on the
+    // local id); the message itself carries them federated, like the sender.
+    // A send to claude-<host>-1 is canonicalized to the local claude-1 before
+    // it gets here, and the room reflector fans out to local ids, so the
+    // recipient read receiver "claude-1", a name every box has (bug-33).
     const receivers = Array.isArray(message.receiver)
       ? message.receiver.map(r => r.name)
       : [message.receiver.name];
+    for (const r of [].concat(message.receiver)) {
+      const federated = this._federatedSender(r?.name);
+      if (federated && federated !== r.name) r.name = federated;
+    }
 
     // Format for LLM consumption
     const formatted = this.formatter.format(message);

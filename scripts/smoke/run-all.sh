@@ -49,6 +49,7 @@ scripts=(
   "$here/45-seat-instructions.js"
   "$here/46-probe-unstamped.js"
   "$here/47-bridge-tool-skew.js"
+  "$here/48-receiver-identity.js"
   "$here/19-stale-federated-roster.js"
   "$here/03-federation.js"
   "$here/09-external-agent-federation.js"

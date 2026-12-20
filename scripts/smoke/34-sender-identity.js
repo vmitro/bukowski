@@ -121,18 +121,11 @@ const senderOf = (m) => m?.payload?._fipaMessage?.sender?.name;
   assert.ok(!participants.includes('claude-1'),
     `no bare SENDER ordinal in participants, got ${JSON.stringify(participants)}`);
 
-  // SCOPE, asserted so it is not mistaken for fixed: this change stamps the
-  // SENDER only. The receiver is still recorded under the name the sender
-  // addressed, which for a same-instance send is the bare local id. Stamping
-  // it too would change routing (the receiver name is what IPCHub routes on),
-  // so receiver identity is tracked separately as bug-33. This assertion
-  // documents the remaining gap and will fail loudly if someone fixes the
-  // receiver half without updating it.
-  assert.ok(participants.includes('claude-2'),
-    `receiver is still bare in the index (bug-33); got ${JSON.stringify(participants)}`);
+  // The receiver is federated too since bug-33 (smoke 48 covers it).
+  assert.ok(participants.includes(`claude-${HOST}-2`) && !participants.includes('claude-2'),
+    `receiver federated in the index (bug-33); got ${JSON.stringify(participants)}`);
 
   console.log(`index:    initiator=${summary.initiator} participants=${JSON.stringify(participants)}`);
-  console.log('scope:    sender stamped; receiver still bare on a local hop (bug-33)');
 }
 
 // ── Idempotence and the non-federatable senders ────────────────────────────
