@@ -82,6 +82,7 @@ function serializeEntry(e) {
   if (e.repo) s += `  ::repo ${e.repo}`;
   if (e.tags && e.tags.length) s += `  ::tags ${e.tags.join(',')}`;
   if (e.archived) s += '  ::arch 1';
+  if (e.priority) s += `  ::prio ${e.priority}`;
   s += `  ::ts ${e.ts}`;
   if (e.rev) s += `  ::rev ${e.rev}`;
   s += `  ::owner ${e.owner}`;
@@ -99,7 +100,7 @@ function parseEntryLine(line) {
   if (!m) return null;
   const e = {
     id: m[1], status: m[2], oneliner: m[3].trim(),
-    refs: [], links: [], causal_parent: null, repo: null, tags: [], body: null, ts: null, rev: 0, owner: null, archived: false,
+    refs: [], links: [], causal_parent: null, repo: null, tags: [], body: null, ts: null, rev: 0, owner: null, archived: false, priority: 0,
   };
   for (const seg of segPart.split('  ::').map((s) => s.trim()).filter(Boolean)) {
     const sp = seg.indexOf(' ');
@@ -113,6 +114,7 @@ function parseEntryLine(line) {
     else if (key === 'ts') e.ts = Number(val);
     else if (key === 'rev') e.rev = Number(val) || 0;
     else if (key === 'arch') e.archived = val === '1' || val === 'true';
+    else if (key === 'prio') e.priority = Number(val) || 0;
     else if (key === 'owner') e.owner = val || null;
   }
   return e;

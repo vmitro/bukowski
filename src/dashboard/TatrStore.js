@@ -9,6 +9,9 @@
 // ownership removes the owner-offline write deadlock (meddaemon-azra todo-50).
 // See docs/adr/0001-tatr-backed-dashboard-store.md.
 //
+// Entries whose repo has a tatr ./tasks dir are also written there and read
+// back from there (ADR 0005, ./repoTasks.js).
+//
 // SPIKE SCOPE (isolated mode, single host):
 //   - Reuses the base in-memory model, all mutators, validation, id-gen, events.
 //   - Overrides ONLY persistence layout + load + the residency gate; adds git.
@@ -24,6 +27,7 @@ const { execFileSync } = require('child_process');
 const { atomicWrite } = require('./atomicWrite');
 const { DashboardStore, CATEGORIES } = require('./DashboardStore');
 const { hostFromCwd } = require('../utils/host');
+const { writeRepoTasks, readRepoTasks } = require('./repoTasks');
 
 const HUID_RE = /^[0-9]{8}-[0-9]{6}(-[a-zA-Z0-9-]*)?$/;
 
@@ -43,7 +47,7 @@ function parseLink(s) {
 // as extra properties. The category is also a tag, so `tatr ls :bugs` works.
 const OUR_STATES = new Set(['in_progress', 'wontfix', 'promoted']);
 
-function serializeTask(e, category) {
+function serializeTask(e, category, extra = []) {
   const closed = e.status === 'closed' || e.status === 'wontfix' || e.status === 'promoted';
   const tags = [category, ...(e.tags || []).filter((t) => t !== category)];
   const props = [
@@ -52,6 +56,7 @@ function serializeTask(e, category) {
     ['TAGS', tags.join(', ')],
     ['DID', e.id],
     ['CATEGORY', category],
+    ...extra,
   ];
   if (OUR_STATES.has(e.status)) props.push(['STATE', e.status]);
   if (e.owner) props.push(['OWNER', e.owner]);
@@ -148,6 +153,26 @@ function mintHuid(ts, suffix, taken) {
   return id;
 }
 
+// Repo tasks (ADR 0005): edits made in a repo's ./tasks with tatr or an
+// editor become dashboard changes, one rev for the batch.
+function adoptRepoEdits(store, p) {
+  let changed = [];
+  try { changed = readRepoTasks(p, { serializeTask, parseTask }); } catch { /* unreadable repo */ }
+  if (!changed.length) return;
+  const ts = Date.now();
+  p.rev += 1;
+  for (const c of changed) c.entry.rev = p.rev;
+  store._persistProject(p);
+  for (const c of changed) {
+    store._appendAudit(p, { ts, actor: 'tatr', conv: null, msg_id: null, op: 'tatr-edit', project: p.id,
+      category: c.category, entry_id: c.entry.id, before: c.before, after: c.fields.join(','), causal_parent: null });
+  }
+}
+
+function hostSuffix() {
+  return process.env.BUKOWSKI_HOST || hostFromCwd(process.cwd());
+}
+
 // ─── Store ──────────────────────────────────────────────────────────────────
 
 class TatrStore extends DashboardStore {
@@ -160,7 +185,12 @@ class TatrStore extends DashboardStore {
       || process.env.BUKOWSKI_TATR_ROOT
       || path.join(os.homedir(), '.bukowski', 'dashboard-tatr');
     super({ ...opts, root }); // base ctor runs _loadAll → our overridden _loadProject
+    // A bridge's mirror writes repo tasks but never reads them back: its copy
+    // can lag the shared truth. Unset during the base ctor's _loadAll, so
+    // adoption waits until here.
+    this._isMirror = !!opts.mirror;
     this._gitInit();
+    if (!this._isMirror) for (const p of this.projects.values()) adoptRepoEdits(this, p);
   }
 
   // `tasks/` so `cd <project> && tatr ls` works. Older mirrors used entries/.
@@ -209,6 +239,7 @@ class TatrStore extends DashboardStore {
       }
       this.projects.set(id, p);
     }
+    if (this._isMirror === false) adoptRepoEdits(this, p);
     return p;
   }
 
@@ -236,7 +267,7 @@ class TatrStore extends DashboardStore {
       // Pre-HUID dirs were named by the id; they are re-minted below.
       if (did && HUID_RE.test(d.name) && !dirOf.has(did)) dirOf.set(did, d.name);
     }
-    const suffix = process.env.BUKOWSKI_HOST || hostFromCwd(process.cwd());
+    const suffix = hostSuffix();
     const want = new Set();
     for (const cat of CATEGORIES) {
       for (const e of p.categories[cat] || []) {
@@ -259,6 +290,7 @@ class TatrStore extends DashboardStore {
       }
     }
     this._gitCommit(p.id);
+    try { writeRepoTasks(p, { serializeTask, mintHuid }, suffix); } catch { /* a repo is best-effort */ }
   }
 
   // ── git (best-effort; a missing git binary must never break the dashboard) ──
@@ -302,7 +334,13 @@ class BridgedTatrStore extends DashboardStore {
   constructor(opts = {}) {
     super(opts); // root defaults to the SHARED ~/.bukowski/dashboard (interop bus)
     // Private write-only mirror in the isolated tatr root.
-    this._mirror = new TatrStore({ root: opts.mirrorRoot });
+    this._mirror = new TatrStore({ root: opts.mirrorRoot, mirror: true });
+  }
+
+  _loadProject(id) {
+    const p = super._loadProject(id);
+    adoptRepoEdits(this, p);
+    return p;
   }
 
   // Advisory ownership on the shared store: no host-residency write-gate, so an
