@@ -71,6 +71,10 @@ An external REPL has no session id today. Claude Code passes `session_id` to hoo
 - Refreshed on restore and on the existing periodic save; exposed as `title` in `list_agents` and as `agentName` in the sink push.
 - **Routing:** the title is normalised (lowercase, `[a-z0-9_-]`, 2-32 chars, same grammar as aliases) and resolves like an alias. Precedence: seat id > claimed alias > title. A title is not routable if it shadows an agent id or a claimed alias, or if two live sessions in scope share it. In that case it stays display-only, and `list_agents` flags it `ambiguous`, so the agent can `/rename` or claim an alias.
 
+### Dashboard bindings
+
+A project's curator and grants are seat ids. `meta.md` gains `sessions: <seat>=<agentSessionId>, …` for those seats, recorded on create, grant, transfer and election (`DashboardStore._bindSeat`). Before each `dashboard_*` call the instance reports its live `(seat, session)` pairs (`rebindSessions`): a recorded seat moves to the seat its session runs on now (audit `rebind-seat`), and an unrecorded live curator/grant seat is stamped (no rev bump). The caller's session is checked too (`setCaller`): a seat that another session took over is neither curator nor grantee. Repo-derived participation stays residency-based. Smoke: `54-dashboard-session-identity.js`.
+
 ### Federation
 
 The roster carries each seat's `agentSessionId` and its aliases/title (`kind:'seat'`, bug-31 path). A peer stores `alias → (host, agentSessionId)` durably. On a peer's re-announce, `resolveRemoteAlias` rebinds by session, not by the peer's new seat id. A record whose session does not come back expires by the existing TTL.

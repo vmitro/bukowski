@@ -217,6 +217,9 @@ class DashboardStore {
     this.root = opts.root || process.env.BUKOWSKI_DASHBOARD_ROOT || path.join(os.homedir(), '.bukowski', 'dashboard');
     this.curator = opts.curator || process.env.BUKOWSKI_DASHBOARD_CURATOR_ID || DEFAULT_CURATOR;
     this.projects = new Map(); // id -> Project
+    // ADR 0003: seat -> agent session of a live agent, or null (MCP layer).
+    this.sessionOf = opts.sessionOf || null;
+    this._caller = null;
     fs.mkdirSync(this.root, { recursive: true, mode: 0o700 });
     this._loadAll();
   }
@@ -247,6 +250,7 @@ class DashboardStore {
       grants: meta.grants || [],
       repos: meta.repos || [],
       curator: meta.curator || this.curator,
+      sessions: meta.sessions || {},
       categories: {},
       roadmap: [],
       rev: meta.rev || 0,
@@ -284,7 +288,13 @@ class DashboardStore {
       else if (key === 'rev') meta.rev = Number(val) || 0;
       else if (key === 'participants') meta.participants = val.split(',').map((s) => s.trim()).filter(Boolean);
       else if (key === 'grants') meta.grants = val.split(',').map((s) => s.trim()).filter(Boolean);
-      else if (key === 'repos') {
+      else if (key === 'sessions') {
+        meta.sessions = {};
+        for (const pair of val.split(',').map((s) => s.trim()).filter(Boolean)) {
+          const eq = pair.indexOf('=');
+          if (eq > 0) meta.sessions[pair.slice(0, eq).trim()] = pair.slice(eq + 1).trim();
+        }
+      } else if (key === 'repos') {
         meta.repos = val.split(',').map((s) => s.trim()).filter(Boolean).map((pair) => {
           const eq = pair.indexOf('=');
           const repo = eq === -1 ? pair : pair.slice(0, eq).trim();
@@ -305,6 +315,7 @@ class DashboardStore {
       `grants: ${(p.grants || []).join(', ')}`,
       `repos: ${repos}`,
       `curator: ${p.curator}`,
+      `sessions: ${Object.entries(p.sessions || {}).map(([s, sid]) => `${s}=${sid}`).join(', ')}`,
       `rev: ${p.rev}`, '',
     ].join('\n');
   }
@@ -382,7 +393,7 @@ class DashboardStore {
   deleteProject(caller, args, ctx = {}) {
     caller = this._federate(caller);
     const p = this._project(args.projectId);
-    if (caller !== p.curator && caller !== this.curator && caller !== 'user') {
+    if (!this._isCurator(caller, p) && caller !== this.curator && caller !== 'user') {
       throw derr('NOT_CURATOR', `only the curator (${p.curator}), the framework curator, or the user may delete a project`, { caller });
     }
     this.projects.delete(p.id);
@@ -423,6 +434,107 @@ class DashboardStore {
     return hc !== null && hc === this._hostOf(owner);
   }
 
+  // ── identity follows the session (ADR 0003) ─────────────────────────────
+  // Curator and grants are seat ids, and a seat dies with its instance: a
+  // restart gives the same conversation a new seat and left the project led
+  // by nobody. p.sessions records the agent session behind those seats. The
+  // MCP layer says which sessions run on which seats now (rebindSessions) and
+  // who is calling (setCaller): the seat follows its session, and a seat that
+  // another session took over holds nothing.
+
+  /** Record the session on `seat` now, or forget it when none is known. */
+  _bindSeat(p, seat) {
+    if (!p.sessions) p.sessions = {};
+    const sid = this.sessionOf ? this.sessionOf(seat) : null;
+    if (sid) p.sessions[seat] = sid;
+    else delete p.sessions[seat];
+  }
+
+  _pruneSessions(p) {
+    const keep = new Set([p.curator, ...(p.grants || [])]);
+    for (const seat of Object.keys(p.sessions || {})) if (!keep.has(seat)) delete p.sessions[seat];
+  }
+
+  /** The MCP layer names the caller's session before each dashboard op. */
+  setCaller(caller, sid) {
+    this._caller = caller ? { id: this._federate(caller), sid: sid || null } : null;
+  }
+
+  // `caller` is `seat`, and runs the session recorded for it, if any.
+  _holds(caller, seat, p) {
+    if (caller !== seat) return false;
+    const want = p.sessions && p.sessions[seat];
+    if (!want || !this._caller || this._caller.id !== caller) return true;
+    return this._caller.sid === want;
+  }
+
+  _isCurator(caller, p) { return this._holds(caller, p.curator, p); }
+
+  // Repo-derived participation goes by residency, not by session.
+  _isParticipant(caller, p) {
+    if (!p.participants.includes(caller)) return false;
+    return this._deriveParticipants(p).includes(caller) || this._holds(caller, caller, p);
+  }
+
+  /**
+   * Move each recorded seat to the seat its session runs on now, and stamp
+   * live curator/grant seats that carry no session yet.
+   * @param {Array<{seat: string, sid: string}>} live - this instance's agents
+   * @returns {Array<{projectId, before, after}>} seats moved
+   */
+  rebindSessions(live) {
+    const bySid = new Map();
+    const bySeat = new Map();
+    for (const { seat, sid } of live || []) {
+      if (!seat || !sid) continue;
+      const f = this._federate(seat);
+      bySid.set(sid, f);
+      bySeat.set(f, sid);
+    }
+    if (!bySid.size) return [];
+    let dirs = [];
+    try {
+      dirs = fs.readdirSync(this.root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+    } catch { return []; }
+    const moved = [];
+    for (const id of dirs) {
+      let meta;
+      try { meta = this._parseMeta(fs.readFileSync(path.join(this._projDir(id), 'meta.md'), 'utf-8')); } catch { continue; }
+      const sessions = meta.sessions || {};
+      const held = [meta.curator, ...(meta.grants || [])].filter(Boolean);
+      const stale = Object.entries(sessions).some(([seat, sid]) => bySid.has(sid) && bySid.get(sid) !== seat);
+      const unstamped = held.some((seat) => !sessions[seat] && bySeat.has(seat));
+      if (!stale && !unstamped) continue;
+      let p;
+      try { p = this._project(id); } catch { continue; }
+      const changes = [];
+      for (const [seat, sid] of Object.entries({ ...p.sessions })) {
+        const now = bySid.get(sid);
+        if (!now || now === seat) continue;
+        if (p.curator === seat) p.curator = now;
+        p.grants = [...new Set((p.grants || []).map((g) => (g === seat ? now : g)))];
+        delete p.sessions[seat];
+        p.sessions[now] = sid;
+        changes.push({ projectId: id, before: seat, after: now });
+      }
+      for (const seat of [p.curator, ...(p.grants || [])]) {
+        if (!p.sessions[seat] && bySeat.has(seat)) p.sessions[seat] = bySeat.get(seat);
+      }
+      const ts = Date.now();
+      if (changes.length) {
+        this._recomputeParticipants(p);
+        this._mutate(p, { ts, actor: 'bukowski', op: 'rebind-seat',
+          before: changes.map((c) => c.before).join(','), after: changes.map((c) => c.after).join(',') }, {});
+        moved.push(...changes);
+      } else {
+        // A stamp changes no one's rights; it does not bump the rev.
+        this._persistProject(p);
+        this._appendAudit(p, { ts, actor: 'bukowski', op: 'stamp-session', after: Object.keys(p.sessions).join(',') });
+      }
+    }
+    return moved;
+  }
+
   // Participants come from two sources kept SEPARATELY: the repo-owner set
   // derived from the repo map, and direct curator grants. They must not share
   // storage — map_repos re-derives the whole repo set, so a grant living in the
@@ -459,6 +571,7 @@ class DashboardStore {
         alreadyParticipant: already, unchanged: true, rev: p.rev };
     }
     p.grants.push(agentId);
+    this._bindSeat(p, agentId);
     this._recomputeParticipants(p);
     this._mutate(p, { ts: ctx.ts || Date.now(), actor: caller, op: 'add-participant', after: agentId }, ctx);
     return { ok: true, op: 'add-participant', projectId: p.id, agentId,
@@ -495,7 +608,7 @@ class DashboardStore {
   }
 
   _requireCurator(caller, p) {
-    if (caller !== p.curator && caller !== 'user') {
+    if (!this._isCurator(caller, p) && caller !== 'user') {
       throw derr('NOT_CURATOR', `only the curator (${p.curator}) may do this`, { caller });
     }
   }
@@ -544,6 +657,7 @@ class DashboardStore {
       const moved = (p.categories[rec.category] || []).find((e) => e.id === rec.entry_id);
       if (moved) moved.rev = p.rev;
     }
+    this._pruneSessions(p);
     this._persistProject(p);
     this._appendAudit(p, {
       ts: rec.ts,
@@ -589,6 +703,7 @@ class DashboardStore {
       grants: [], repos, curator: projectCurator, categories: {}, roadmap: [], rev: 0, election: null,
     };
     for (const cat of CATEGORIES) p.categories[cat] = [];
+    this._bindSeat(p, projectCurator);
     this._recomputeParticipants(p);
     this.projects.set(id, p);
     const ts = ctx.ts || Date.now();
@@ -782,7 +897,7 @@ class DashboardStore {
     // Whoever may write or close the entry may also comment on it: residency
     // on the owner's host was enough to close, yet a box-mate missing from
     // the participant list was refused the weaker, append-only comment.
-    const isParticipant = p.participants.includes(caller) || caller === p.curator || caller === 'user'
+    const isParticipant = this._isParticipant(caller, p) || this._isCurator(caller, p) || caller === 'user'
       || this._sameResidency(caller, entry.owner);
     if (!isParticipant) throw derr('NOT_RESPONSIBLE', `only project participants or agents resident on ${entry.owner}'s host may comment`, { caller });
     const text = String(args.text || '').trim();
@@ -837,7 +952,7 @@ class DashboardStore {
     const toRepo = String(args.toRepo || '').trim();
     if (!toRepo) throw derr('BAD_KEY', 'toRepo required');
     const newOwner = this._ownerForRepo(p, toRepo); // validates the repo is mapped
-    if (!this._sameResidency(caller, entry.owner) && caller !== p.curator && caller !== 'user') {
+    if (!this._sameResidency(caller, entry.owner) && !this._isCurator(caller, p) && caller !== 'user') {
       throw derr('NOT_RESPONSIBLE',
         `only agents resident on ${entry.owner}'s host, the curator (${p.curator}), or the user may transfer ${entry.id}`,
         { caller, owner: entry.owner });
@@ -960,7 +1075,7 @@ class DashboardStore {
       try { found = this._findEntry(p, id); }
       catch { if (single) throw derr('NO_ENTRY', `no such entry: ${id}`); skipped.push({ id, reason: 'no such entry' }); continue; }
       const { entry, category } = found;
-      if (caller !== p.curator && !this._sameResidency(caller, entry.owner) && caller !== 'user') {
+      if (!this._isCurator(caller, p) && !this._sameResidency(caller, entry.owner) && caller !== 'user') {
         const msg = `archive ${id} needs the curator (${p.curator}) or a resident of ${entry.owner}'s host`;
         if (single) throw derr('NOT_RESPONSIBLE', msg, { caller, owner: entry.owner });
         skipped.push({ id, reason: msg }); continue;
@@ -990,7 +1105,7 @@ class DashboardStore {
     const p = this._project(args.projectId);
     const ids = this._ids(args);
     const single = ids.length === 1;
-    const isParticipant = p.participants.includes(caller) || caller === p.curator || caller === 'user';
+    const isParticipant = this._isParticipant(caller, p) || this._isCurator(caller, p) || caller === 'user';
     if (!isParticipant) throw derr('NOT_RESPONSIBLE', 'only project participants may unarchive', { caller });
     const unarchived = [];
     const skipped = [];
@@ -1018,7 +1133,7 @@ class DashboardStore {
     // or the user. The framework-curator/user path is the offline-recovery
     // route: if the project curator is unreachable, bukowski-1 or Vladimir hands
     // the lead to an online agent — no liveness-guessing, no split-brain.
-    if (caller !== p.curator && caller !== this.curator && caller !== 'user') {
+    if (!this._isCurator(caller, p) && caller !== this.curator && caller !== 'user') {
       throw derr('NOT_CURATOR', `only the project curator (${p.curator}), the framework curator, or the user may transfer the lead`, { caller });
     }
     const to = this._federate(String(args.to || '').trim());
@@ -1033,6 +1148,7 @@ class DashboardStore {
       return { ok: true, op: 'transfer-curator', projectId: p.id, curator: to, unchanged: true, rev: p.rev };
     }
     p.curator = to;
+    this._bindSeat(p, to);
     this._mutate(p, { ts: ctx.ts || Date.now(), actor: caller, op: 'transfer-curator', before, after: to }, ctx);
     return { ok: true, op: 'transfer-curator', projectId: p.id, curator: to, unchanged: false, rev: p.rev };
   }
@@ -1058,6 +1174,7 @@ class DashboardStore {
     else if (top.length === 1) winner = top[0];
     else winner = top[this._hashInt(p.election.id) % top.length]; // deterministic random tiebreak
     p.curator = winner;
+    this._bindSeat(p, winner);
     p.election = null;
     return winner;
   }
@@ -1085,7 +1202,7 @@ class DashboardStore {
       ? (opts.onlineAgents || []).map((a) => this._federate(a))
         .filter((a, i, all) => all.indexOf(a) === i && p.repos.some((r) => this._sameResidency(a, r.owner)))
       : [];
-    if (!p.participants.includes(caller) && caller !== 'user' && !residents.includes(caller)) {
+    if (!this._isParticipant(caller, p) && caller !== 'user' && !residents.includes(caller)) {
       throw derr('NOT_RESPONSIBLE', 'only a project participant may open an election (or, with every participant offline, an agent resident on one of its repos)', { caller });
     }
     if (p.election) {
@@ -1129,7 +1246,7 @@ class DashboardStore {
     if (!p.election) throw derr('NO_ELECTION', 'no open election for this project');
     // A resident slate (see openElection) holds no participants; its
     // candidates must be able to finish what they opened.
-    if (!p.participants.includes(caller) && caller !== 'user' && !p.election.candidates.includes(caller)) {
+    if (!this._isParticipant(caller, p) && caller !== 'user' && !p.election.candidates.includes(caller)) {
       throw derr('NOT_RESPONSIBLE', 'only a project participant or candidate may close an election', { caller });
     }
     const ts = ctx.ts || Date.now();

@@ -53,6 +53,7 @@ class MCPServer extends EventEmitter {
     // files, which the store re-reads per op so federated instances on one box
     // stay consistent. null only if the host opted out.
     this.dashboardStore = dashboardStore;
+    if (dashboardStore) dashboardStore.sessionOf = (seat) => this._sessionOnSeat(seat);
 
     this.server = null;
     this.socketPath = null;
@@ -764,6 +765,8 @@ class MCPServer extends EventEmitter {
         if (args[snake] !== undefined && args[camel] === undefined) args[camel] = args[snake];
       }
     }
+
+    if (toolName.startsWith('dashboard_') && this.dashboardStore) this._bindDashboardIdentity(callerAgentId);
 
     switch (toolName) {
       case 'fipa_request':
@@ -1979,6 +1982,30 @@ class MCPServer extends EventEmitter {
    */
   _identitySessionOf(agentId) {
     return this.session?.getAgent?.(agentId)?.identitySessionId || null;
+  }
+
+  /** The trusted session on this seat (local or federated spelling), or null. @private */
+  _sessionOnSeat(seat) {
+    const store = this.dashboardStore;
+    for (const a of this.session?.getAllAgents?.() || []) {
+      if (a.id === seat || store?.federate?.(a.id) === seat) return a.identitySessionId || null;
+    }
+    return null;
+  }
+
+  /**
+   * ADR 0003 for the dashboard: curator and grant seats follow their sessions
+   * onto the seats this instance gave them, and the store learns which session
+   * is calling, so a seat taken over by another conversation leads nothing.
+   * @private
+   */
+  _bindDashboardIdentity(callerAgentId) {
+    const store = this.dashboardStore;
+    const live = (this.session?.getAllAgents?.() || [])
+      .map((a) => ({ seat: a.id, sid: a.identitySessionId || null }))
+      .filter((x) => x.sid);
+    try { store.rebindSessions?.(live); } catch { /* best effort; the op still runs */ }
+    store.setCaller?.(callerAgentId, this._identitySessionOf(callerAgentId));
   }
 
   /** The live agent running this session, whatever its seat, or null. @private */
