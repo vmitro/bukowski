@@ -6,7 +6,7 @@
 const USER_TOOLS = [
   {
     name: 'notify_user',
-    description: 'Message the HUMAN (the owner), who may be away from the terminal: the message is shown in the ChatPane AND pushed to their phone, where it may be read aloud. Use it ONLY for answers to something the human asked you and for decisions that block on the human — never for status or progress (status -> event_publish). Always pass `re` so the human knows which question this answers. The human may reply from the phone; the reply arrives like any FIPA message from `user` on the returned conversationId.',
+    description: 'Message the HUMAN (the owner), who may be away from the terminal: the message is shown in the ChatPane AND pushed to their phone, where it may be read aloud. Use it ONLY for answers to something the human asked you and for decisions that block on the human — never for status or progress (status -> event_publish). Always pass `re` so the human knows which question this answers. The human may reply from the phone; the reply arrives like any FIPA message from `user` on the returned conversationId. For a choice, do NOT build a menu or ask the human to pick in your own UI: pass `options` (e.g. {"1": "use ZeroMQ", "2": "own library (recommended)"}); they are shown as a plain list, and the reply is either a key or free text — always handle both.',
     inputSchema: {
       type: 'object', required: ['text'],
       properties: {
@@ -17,6 +17,10 @@ const USER_TOOLS = [
         spoken: { type: 'string', description: 'Optional short speech-friendly version of text — no code, paths or markdown. Read aloud instead of text.' },
         conversationId: { type: 'string', description: 'Continue an existing thread with the human' },
         inReplyTo: { type: 'string', description: 'Message id this answers' },
+        options: {
+          type: 'object', additionalProperties: { type: 'string' },
+          description: 'Choices for a decision as {key: label}, e.g. {"1": "use ZeroMQ", "2": "plain sockets"}. Mark your pick in its label, e.g. "(recommended)". Implies expectsReply. The human may answer with a key or in free text.',
+        },
       },
     },
   },

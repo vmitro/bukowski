@@ -88,7 +88,7 @@ const FIPA_REMINDER = `You run inside bukowski, a multi-agent terminal: other ag
 
 3. EVENTS (event_*) — timestamped coordination facts; never block your stop-hook. event_publish{topic, payload} (topic "kind[:scope]:name", payload JSON ≤4096b). event_subscribe{pattern} ("*"=one segment, trailing "*"=the rest; returns the backlog inline). event_poll drains pending. Dashboard mutations auto-publish to dashboard:<project>:entries. On joining shared work: subscribe the project stream and publish your own milestones to the agreed topics so others gate on them instead of polling you.
 
-4. HUMAN (notify_user) — reach the owner off-terminal: ChatPane plus the bukowski app on their phone, maybe read aloud. Only answers to what they asked and decisions blocked on them; never status. Pass re. Replies arrive as FIPA from "user".
+4. HUMAN (notify_user) — reach the owner off-terminal: ChatPane plus the bukowski app on their phone, maybe read aloud. Only answers to what they asked and decisions blocked on them; never status. Pass re; a choice goes in options {key: label}, and the reply is a key or free text. Replies arrive as FIPA from "user".
 
 Out of your scope? Ask the responsible agent (list_agents) instead of guessing.`;
 

@@ -23,6 +23,22 @@ const { resolvePaneAgent, parseStat } = require('../utils/procTree');
  */
 const { AliasStore } = require('./AliasStore');
 const { HintEngine } = require('./Hints');
+
+/**
+ * notify_user `options` → [{key, label}] or null. An array is numbered from
+ * 1; an object keeps its keys. Empty labels are dropped.
+ */
+function normalizeOptions(options) {
+  if (options === undefined || options === null) return null;
+  if (typeof options !== 'object') throw new Error('notify_user options must be an array or an object of key → label');
+  const pairs = Array.isArray(options)
+    ? options.map((label, i) => [String(i + 1), label])
+    : Object.entries(options);
+  const out = pairs
+    .filter(([, label]) => typeof label === 'string' && label.trim())
+    .map(([key, label]) => ({ key: String(key), label: label.trim() }));
+  return out.length ? out : null;
+}
 const { readSessionTitle, transcriptClaimsAlias } = require('../utils/agentSessions');
 
 class MCPServer extends EventEmitter {
@@ -945,7 +961,19 @@ class MCPServer extends EventEmitter {
         const meta = { urgency: args.urgency || 'answer', expectsReply: args.expectsReply === true };
         if (typeof args.re === 'string' && args.re) meta.re = args.re;
         if (typeof args.spoken === 'string' && args.spoken) meta.spoken = args.spoken;
-        return this._sendFipaMessage('inform', callerAgentId, 'user', args.text,
+        // Choices travel as plain text, so every surface (ChatPane, phone,
+        // speech) shows them with no menu UI; the structured copy is for a
+        // sink that wants buttons. Any reply that is not a key is free text.
+        let text = args.text;
+        const options = normalizeOptions(args.options);
+        if (options) {
+          meta.options = options;
+          meta.expectsReply = true;
+          const list = options.map((o) => `${o.key}) ${o.label}`).join('\n');
+          text += `\n\n${list}\n(reply with a key, or answer in your own words)`;
+          if (meta.spoken) meta.spoken += ' Options: ' + options.map((o) => `${o.key}, ${o.label}.`).join(' ');
+        }
+        return this._sendFipaMessage('inform', callerAgentId, 'user', text,
           args.conversationId, args.inReplyTo, meta);
       }
 
@@ -1521,7 +1549,7 @@ class MCPServer extends EventEmitter {
       text,
       ts: message._timestamp || Date.now(),
     };
-    for (const k of ['re', 'urgency', 'expectsReply', 'spoken']) {
+    for (const k of ['re', 'urgency', 'expectsReply', 'spoken', 'options']) {
       if (meta[k] !== undefined) params[k] = meta[k];
     }
     const line = JSON.stringify({ jsonrpc: '2.0', method: 'notifications/user/message', params }) + '\n';
