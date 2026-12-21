@@ -2005,6 +2005,27 @@ class MCPServer extends EventEmitter {
     return this._aliasesOf(agentId);
   }
 
+  /** Every name list_agents would route, for the `:` line's Tab completion. */
+  addressableNames() {
+    this._rebindPersisted();
+    const names = new Set();
+    for (const a of this.session.getAllAgents()) {
+      names.add(a.id);
+      const fed = this.federationHub?.federatedIdFor?.(a.id);
+      if (fed) names.add(fed);
+      for (const n of this._aliasesOf(a.id)) names.add(n);
+    }
+    for (const a of this.getExternalAgents()) {
+      names.add(a.id);
+      for (const n of this._aliasesOf(a.id)) names.add(n);
+    }
+    for (const [id, info] of this.federationHub?.remoteAgents || []) {
+      names.add(id);
+      for (const n of (Array.isArray(info.aliases) ? info.aliases : [])) names.add(n);
+    }
+    return [...names];
+  }
+
   _aliasesOf(agentId) {
     const out = [];
     for (const [name, owner] of this.agentAliases) {

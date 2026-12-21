@@ -2432,8 +2432,10 @@ terminal.registerSignalHandlers();
     onSetOutputSilence: (ms) => { outputSilenceMs = ms; },
     onSetEchoTimeout: (ms) => { fipaEchoTimeoutMs = ms; },
     onShowStatusMessage: (msg, timeout) => compositor.showStatusMessage(msg, timeout),
-    onSetPrefix: (spec) => inputRouter.setPrefix(spec)
+    onSetPrefix: (spec) => inputRouter.setPrefix(spec),
+    onListAgentNames: () => mcpServer.addressableNames()
   });
+  inputRouter.setCommandCompleter((buffer) => commandExecutor.complete(buffer));
 
   // Input handling
   let chatEscBuffer = '';

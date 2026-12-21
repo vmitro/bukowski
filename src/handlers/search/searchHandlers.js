@@ -71,20 +71,24 @@ const searchHandlers = {
   command_start(ctx, _result) {
     ctx.commandState.active = true;
     ctx.commandState.buffer = '';
+    ctx.commandState.completions = null;
   },
 
   command_update(ctx, result) {
     ctx.commandState.buffer = result.buffer;
+    ctx.commandState.completions = result.completions || null;
   },
 
   command_cancel(ctx, _result) {
     ctx.commandState.active = false;
     ctx.commandState.buffer = '';
+    ctx.commandState.completions = null;
   },
 
   command_execute(ctx, result) {
     ctx.commandState.active = false;
     ctx.commandState.buffer = '';
+    ctx.commandState.completions = null;
     ctx.onExecuteCommand(result.command);
   }
 };

@@ -1208,8 +1208,10 @@ class Compositor {
       }
     } else if (this.searchState?.active) {
       hint = 'Enter:search Esc:cancel';
+    } else if (this.commandState?.completions?.length) {
+      hint = this.commandState.completions.join(' ');
     } else if (this.commandState?.active) {
-      hint = 'Enter:execute Esc:cancel';
+      hint = 'Enter:execute Tab:complete Esc:cancel';
     } else if (mode === 'insert') {
       // Esc is passed through to the agent; use Ctrl+Space to enter command/prefix flow
       hint = 'CTRL+Space:cmd CTRL+C:normal';
@@ -1229,6 +1231,13 @@ class Compositor {
     // portrait with the on-screen keyboard hidden is the reliable repro;
     // landscape doesn't trigger it because the row fits).
     const overhead = 2; // leading + trailing space
+    if (this.commandState?.completions?.length) {
+      // Tab candidates are what the user is looking at: give them the room
+      // the scroll metrics and agent name would take, and cut the list short.
+      right = '';
+      const room = this.cols - left.length - overhead - 1;
+      if (hint.length > room) hint = room <= 1 ? '' : hint.slice(0, room - 1) + '…';
+    }
     if (left.length + hint.length + right.length + overhead > this.cols) {
       // Contextual hint is the least critical — drop it first.
       hint = '';

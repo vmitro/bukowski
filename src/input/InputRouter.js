@@ -1,6 +1,7 @@
 // src/input/InputRouter.js - Key routing with CTRL+Space prefix
 
 const { parsePrefixKey, DEFAULT_PREFIX } = require('./prefixKey');
+const { commonPrefix } = require('../core/commandCompletion');
 
 class InputRouter {
   constructor(session, layoutManager, ipcHub, fipaHub = null) {
@@ -28,6 +29,8 @@ class InputRouter {
 
     // Command mode state
     this.commandBuffer = '';        // Store typed command
+    this.commandCompleter = null;   // (buffer) => {base, token, matches}
+    this._completion = null;        // Tab cycle over ambiguous matches
 
     // Second prefix key beside Ctrl+Space (see prefixKey.js). An unparsable
     // BUKOWSKI_PREFIX falls back to the default rather than leaving none.
@@ -1139,6 +1142,9 @@ class InputRouter {
    * Handle command mode (ex commands like :q, :sp)
    */
   handleCommandMode(data) {
+    if (data === '\t') return this._completeCommand();
+    this._completion = null;
+
     // Enter executes command
     if (data === '\r' || data === '\n') {
       const cmd = this.commandBuffer;
@@ -1168,6 +1174,41 @@ class InputRouter {
     // Regular character
     this.commandBuffer += data;
     return { action: 'command_update', buffer: this.commandBuffer };
+  }
+
+  /** Install the `:` line completer: (buffer) => {base, token, matches}. */
+  setCommandCompleter(fn) {
+    this.commandCompleter = fn;
+  }
+
+  // Tab, shell-like: a single match is filled in, several extend to their
+  // common prefix and are listed; a Tab that cannot extend any further cycles
+  // through them, wildmenu-style. Any other key ends the cycle.
+  _completeCommand() {
+    const update = (completions) => ({ action: 'command_update', buffer: this.commandBuffer, completions });
+    const c = this._completion;
+    if (c && this.commandBuffer === c.shown) {
+      c.i = (c.i + 1) % c.matches.length;
+      this.commandBuffer = c.shown = c.base + c.matches[c.i];
+      return update(c.matches);
+    }
+    this._completion = null;
+    if (!this.commandCompleter) return update(null);
+    const { base, token, matches } = this.commandCompleter(this.commandBuffer);
+    if (!matches.length) return update(null);
+    if (matches.length === 1) {
+      const m = matches[0];
+      this.commandBuffer = base + m + (m.endsWith('=') ? '' : ' ');
+      return update(null);
+    }
+    const lcp = commonPrefix(matches);
+    if (lcp.length > token.length) {
+      this.commandBuffer = base + lcp;
+      return update(matches);
+    }
+    this.commandBuffer = base + matches[0];
+    this._completion = { base, matches, i: 0, shown: this.commandBuffer };
+    return update(matches);
   }
 
   /**

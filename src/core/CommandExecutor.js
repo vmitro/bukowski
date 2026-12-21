@@ -1,6 +1,7 @@
 // src/core/CommandExecutor.js - Vim-style command execution (:w, :q, :sp, etc.)
 
 const { Session } = require('./Session');
+const { completeCommand } = require('./commandCompletion');
 
 /**
  * CommandExecutor - Handles vim-style colon commands
@@ -25,6 +26,16 @@ class CommandExecutor {
     this.onSetEchoTimeout = options.onSetEchoTimeout || (() => {});
     this.onShowStatusMessage = options.onShowStatusMessage || (() => {});
     this.onSetPrefix = options.onSetPrefix || (() => null);
+    this.onListAgentNames = options.onListAgentNames || (() => []);
+  }
+
+  /** Tab candidates for the `:` line, from the live session and dashboard. */
+  complete(buffer) {
+    return completeCommand(buffer, {
+      agentTypes: () => Object.keys(this.AGENT_TYPES || {}).filter((t) => this.AGENT_TYPES[t]?.command),
+      projects: () => (this.dashboardStore ? this.dashboardStore.listProjects().projects.map((p) => p.id) : []),
+      agents: () => this.onListAgentNames(),
+    });
   }
 
   /**
