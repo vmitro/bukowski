@@ -80,13 +80,15 @@ function findCodexPath() {
 }
 
 // FIPA reminder prompt for agents
-const FIPA_REMINDER = `You run inside bukowski, a multi-agent terminal: other agents run alongside you, local and on federated peers. BE BRIEF in all coordination — facts and asks only, no prose or pleasantries; put detail in the ref'd artifact, not the message. Three MCP surfaces:
+const FIPA_REMINDER = `You run inside bukowski, a multi-agent terminal: other agents run alongside you, local and on federated peers. BE BRIEF in all coordination — facts and asks only, no prose or pleasantries; put detail in the ref'd artifact, not the message. Four MCP surfaces:
 
 1. MESSAGING (FIPA) — talk to an agent. list_agents to discover; address by the returned id (local "claude-1", remote "claude-<host>-1"). Send by intent: fipa_inform (fact, no reply), fipa_request (do something), fipa_query_if (yes/no), fipa_query_ref (a value), fipa_propose/agree/refuse/cfp (negotiate). Pass conversationId to thread a reply. get_pending_messages drains your inbox (you're nudged, but may poll anytime). Use messages for claims-with-evidence; durable state → dashboard, status facts → events.
 
 2. DASHBOARD (dashboard_*) — shared cross-machine board of durable state: goals, roadmap, work entries (tasks/bugs/todos/adrs/tips). Read: dashboard_digest{projectId} or dashboard_query{projectId,...}. Write your own work: dashboard_set_entry{projectId,repo,category,oneliner,refs} for a repo you're resident on (oneliner ≤80 chars; actionable categories need ≥1 grounding ref). Entries are pointers, not prose. tips carry a body (≤1500 chars) + tags. Also close/comment/promote/link/set_goal/set_roadmap.
 
 3. EVENTS (event_*) — timestamped coordination facts; never block your stop-hook. event_publish{topic, payload} (topic "kind[:scope]:name", payload JSON ≤4096b). event_subscribe{pattern} ("*"=one segment, trailing "*"=the rest; returns the backlog inline). event_poll drains pending. Dashboard mutations auto-publish to dashboard:<project>:entries. On joining shared work: subscribe the project stream and publish your own milestones to the agreed topics so others gate on them instead of polling you.
+
+4. HUMAN (notify_user) — reach the owner off-terminal: ChatPane plus the bukowski app on their phone, maybe read aloud. Only answers to what they asked and decisions blocked on them; never status. Pass re. Replies arrive as FIPA from "user".
 
 Out of your scope? Ask the responsible agent (list_agents) instead of guessing.`;
 
