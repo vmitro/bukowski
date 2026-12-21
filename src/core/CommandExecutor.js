@@ -24,6 +24,7 @@ class CommandExecutor {
     this.onSetOutputSilence = options.onSetOutputSilence || (() => {});
     this.onSetEchoTimeout = options.onSetEchoTimeout || (() => {});
     this.onShowStatusMessage = options.onShowStatusMessage || (() => {});
+    this.onSetPrefix = options.onSetPrefix || (() => null);
   }
 
   /**
@@ -194,6 +195,14 @@ class CommandExecutor {
       const sb = Math.max(0, parseInt(value, 10));
       if (!Number.isNaN(sb)) {
         process.env.BUKOWSKI_SCROLLBACK = String(sb);
+      }
+    } else if (key === 'prefix') {
+      const err = this.onSetPrefix(value);
+      if (err) {
+        this.onShowStatusMessage(`E: ${err}`);
+      } else {
+        process.env.BUKOWSKI_PREFIX = value;
+        this.onShowStatusMessage(/^(none|off)$/i.test(value) ? 'prefix: Ctrl+Space only' : `prefix: Ctrl+Space and ${value}`);
       }
     } else if (['echotimeout', 'echo_timeout', 'echo-timeout', 'fipa_echo_timeout'].includes(key)) {
       const ms = Math.max(0, parseInt(value, 10));

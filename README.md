@@ -59,6 +59,11 @@ Input runs as a modal state machine. The default mode is **insert** — keystrok
 
 ### `Ctrl+Space` prefix
 
+`Ctrl+]` works as a second prefix, for hosts that never deliver `Ctrl+Space`
+(Android takes it for layout switching on a physical keyboard). Press it twice
+to send it to the agent. Change it with `BUKOWSKI_PREFIX=C-b` or at runtime with
+`:set prefix=C-b`; `none` leaves only `Ctrl+Space`.
+
 | Key | Action |
 |-----|--------|
 | `w` / `W` | layout submap (see below) |

@@ -2431,7 +2431,8 @@ terminal.registerSignalHandlers();
     onCaptureAgentSessions: captureAgentSessions,
     onSetOutputSilence: (ms) => { outputSilenceMs = ms; },
     onSetEchoTimeout: (ms) => { fipaEchoTimeoutMs = ms; },
-    onShowStatusMessage: (msg, timeout) => compositor.showStatusMessage(msg, timeout)
+    onShowStatusMessage: (msg, timeout) => compositor.showStatusMessage(msg, timeout),
+    onSetPrefix: (spec) => inputRouter.setPrefix(spec)
   });
 
   // Input handling

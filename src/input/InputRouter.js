@@ -1,5 +1,7 @@
 // src/input/InputRouter.js - Key routing with CTRL+Space prefix
 
+const { parsePrefixKey, DEFAULT_PREFIX } = require('./prefixKey');
+
 class InputRouter {
   constructor(session, layoutManager, ipcHub, fipaHub = null) {
     this.session = session;
@@ -26,6 +28,23 @@ class InputRouter {
 
     // Command mode state
     this.commandBuffer = '';        // Store typed command
+
+    // Second prefix key beside Ctrl+Space (see prefixKey.js). An unparsable
+    // BUKOWSKI_PREFIX falls back to the default rather than leaving none.
+    const env = process.env.BUKOWSKI_PREFIX;
+    const parsed = parsePrefixKey(env ?? DEFAULT_PREFIX);
+    this.altPrefix = 'error' in parsed ? parsePrefixKey(DEFAULT_PREFIX).key : parsed.key;
+  }
+
+  /**
+   * Set the second prefix key from a spec ("C-b", "none", ...).
+   * @returns {string|null} an error message, or null when applied
+   */
+  setPrefix(spec) {
+    const parsed = parsePrefixKey(spec);
+    if ('error' in parsed) return parsed.error;
+    this.altPrefix = parsed.key;
+    return null;
   }
 
   /**
@@ -84,8 +103,14 @@ class InputRouter {
       return { action: 'noop' };
     }
 
-    // CTRL+Space activates prefix mode
-    if (data === '\x00') {
+    // CTRL+Space, or the second prefix key, activates prefix mode. The second
+    // key pressed twice sends it to the agent, as tmux does with its prefix.
+    const isAlt = this.altPrefix && this.altPrefix !== '\x00' && data === this.altPrefix;
+    if (isAlt && this.prefixActive) {
+      this.prefixActive = false;
+      return this.passToAgent(data);
+    }
+    if (data === '\x00' || isAlt) {
       this.prefixActive = true;
       return { action: 'prefix_activated' };
     }
