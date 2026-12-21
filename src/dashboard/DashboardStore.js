@@ -1009,7 +1009,9 @@ class DashboardStore {
     return { ok: true, op: 'unarchive', projectId: p.id, unarchived, skipped, rev: p.rev };
   }
 
-  transferCurator(caller, args, ctx = {}) {
+  // opts.isKnown(id): when the caller can tell, refuse a lead nobody can
+  // reach — a typo (claude-projects-a4cd1) used to become the curator.
+  transferCurator(caller, args, ctx = {}, opts = {}) {
     caller = this._federate(caller);
     const p = this._project(args.projectId);
     // Authorized by the current project lead, the always-on framework curator,
@@ -1021,6 +1023,9 @@ class DashboardStore {
     }
     const to = this._federate(String(args.to || '').trim());
     if (!to) throw derr('BAD_PROJECT', 'transfer target (to) required');
+    if (opts.isKnown && !opts.isKnown(to)) {
+      throw derr('UNKNOWN_AGENT', `${to} is not a reachable agent — check list_agents for the exact id`, { to });
+    }
     const before = p.curator;
     // Handing the lead to whoever already holds it is not a handover; it used
     // to bump the rev and tell every participant the lead had changed.
@@ -1063,11 +1068,25 @@ class DashboardStore {
     return { id: p.id, curator: p.curator, participants: p.participants.slice(), election: p.election ? { ...p.election } : null };
   }
 
+  // Liveness comes from the MCP layer: opts.onlineParticipants, and
+  // opts.onlineAgents (everyone reachable) for the fallback below. Without
+  // liveness (store-only callers) the slate is the whole participant list.
+  //
+  // When no participant is online — they are seat ids, and seat ids die with
+  // their instance — the participants can neither open nor vote, and the slate
+  // fell back to them all: an election could only crown a dead seat (bug-49).
+  // Then the agents resident on the project's repos stand in: they may open,
+  // and they are the slate. Nobody online at all is an error, not a winner.
   openElection(caller, args, ctx = {}, opts = {}) {
     caller = this._federate(caller);
     const p = this._project(args.projectId);
-    if (!p.participants.includes(caller) && caller !== 'user') {
-      throw derr('NOT_RESPONSIBLE', 'only a project participant may open an election', { caller });
+    const live = opts.onlineParticipants;
+    const residents = (live && !live.length)
+      ? (opts.onlineAgents || []).map((a) => this._federate(a))
+        .filter((a, i, all) => all.indexOf(a) === i && p.repos.some((r) => this._sameResidency(a, r.owner)))
+      : [];
+    if (!p.participants.includes(caller) && caller !== 'user' && !residents.includes(caller)) {
+      throw derr('NOT_RESPONSIBLE', 'only a project participant may open an election (or, with every participant offline, an agent resident on one of its repos)', { caller });
     }
     if (p.election) {
       throw derr('ELECTION_OPEN', `an election (${p.election.id}) is already open — vote or close it first`);
@@ -1075,9 +1094,11 @@ class DashboardStore {
     if (opts.curatorOnline) {
       throw derr('CURATOR_ONLINE', `curator ${p.curator} is reachable — transfer the lead instead of electing`);
     }
-    const pool = (opts.onlineParticipants && opts.onlineParticipants.length) ? opts.onlineParticipants : p.participants;
+    const pool = !live ? p.participants : (live.length ? live : residents);
     const candidates = pool.filter((a) => a !== p.curator);
-    if (!candidates.length) throw derr('BAD_PROJECT', 'no eligible online candidates for election');
+    if (!candidates.length) {
+      throw derr('NO_CANDIDATES', 'no participant and no repo resident is online to elect — the user can hand the lead over with :dashboard transfer');
+    }
     const ts = ctx.ts || Date.now();
     p.election = { id: `${p.id}-${p.rev + 1}`, openedBy: caller, openedAt: ts, candidates, votes: {} };
     this._mutate(p, { ts, actor: caller, op: 'open-election', after: candidates.join(',') }, ctx);
@@ -1106,8 +1127,10 @@ class DashboardStore {
     caller = this._federate(caller);
     const p = this._project(args.projectId);
     if (!p.election) throw derr('NO_ELECTION', 'no open election for this project');
-    if (!p.participants.includes(caller) && caller !== 'user') {
-      throw derr('NOT_RESPONSIBLE', 'only a project participant may close an election', { caller });
+    // A resident slate (see openElection) holds no participants; its
+    // candidates must be able to finish what they opened.
+    if (!p.participants.includes(caller) && caller !== 'user' && !p.election.candidates.includes(caller)) {
+      throw derr('NOT_RESPONSIBLE', 'only a project participant or candidate may close an election', { caller });
     }
     const ts = ctx.ts || Date.now();
     const winner = this._tallyElection(p); // tally whatever votes are in (offline candidates skipped)

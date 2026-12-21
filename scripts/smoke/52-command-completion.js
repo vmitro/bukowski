@@ -20,7 +20,7 @@ const ok = (cond, msg) => {
 const ex = new CommandExecutor({
   AGENT_TYPES: { claude: { command: 'claude' }, codex: { command: 'codex' }, gemini: {} },
   dashboardStore: { listProjects: () => ({ projects: [{ id: 'blcad-hardening' }, { id: 'blcad-milestones' }, { id: 'bukowski' }] }) },
-  onListAgentNames: () => ['claude-1', 'claude-projects-a4cd-1', 'claude-projects-a4cd-2', 'assem'],
+  onListAgentNames: ({ aliases = true } = {}) => ['claude-1', 'claude-projects-a4cd-1', 'claude-projects-a4cd-2', ...(aliases ? ['assem'] : [])],
 });
 const m = (buf) => ex.complete(buf).matches;
 
@@ -31,7 +31,8 @@ ok(m('dashboard ').join() === 'close-election,delete,list,pane,show,transfer', '
 ok(m('dashboard transfer ').join() === 'blcad-hardening,blcad-milestones,bukowski', 'transfer → project ids');
 ok(m('dash show bl').join() === 'blcad-hardening,blcad-milestones', 'alias dash + show → project ids by prefix');
 ok(m('dashboard transfer bukowski claude-p').join() === 'claude-projects-a4cd-1,claude-projects-a4cd-2', 'transfer <id> → agent names');
-ok(m('dashboard curator bukowski as').join() === 'assem', 'curator alias → agent names');
+ok(m('dashboard curator bukowski claude-1').join() === 'claude-1' && m('dashboard curator bukowski as').length === 0,
+  'curator alias → agent ids; no self-chosen aliases, a curator is matched by id');
 ok(m('dashboard list ').length === 0, 'list takes no argument');
 ok(m('split c').join() === 'chat,claude,codex', 'split → agent types with a command, plus chat');
 ok(m('set p').join() === 'prefix=', 'set → option keys');

@@ -71,7 +71,7 @@ const DASHBOARD_TOOLS = [
   },
   {
     name: 'dashboard_open_election',
-    description: 'Open a curator election when the current curator is OFFLINE (unreachable in the federation roster) and no authority is around to transfer the lead. Candidates = currently-online participants. Rejected if the curator is reachable (transfer instead).',
+    description: 'Open a curator election when the current curator is OFFLINE (unreachable in the federation roster) and no authority is around to transfer the lead. Candidates = currently-online participants; if none is online, agents resident on the project repos may open it and are the candidates. Rejected if the curator is reachable (transfer instead).',
     inputSchema: { type: 'object', required: ['projectId'], properties: { projectId: { type: 'string' } } },
   },
   {

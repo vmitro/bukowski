@@ -2433,7 +2433,8 @@ terminal.registerSignalHandlers();
     onSetEchoTimeout: (ms) => { fipaEchoTimeoutMs = ms; },
     onShowStatusMessage: (msg, timeout) => compositor.showStatusMessage(msg, timeout),
     onSetPrefix: (spec) => inputRouter.setPrefix(spec),
-    onListAgentNames: () => mcpServer.addressableNames()
+    onListAgentNames: (opts) => mcpServer.addressableNames(opts),
+    onIsAgentReachable: (id) => mcpServer._isKnownAgent(id)
   });
   inputRouter.setCommandCompleter((buffer) => commandExecutor.complete(buffer));
 

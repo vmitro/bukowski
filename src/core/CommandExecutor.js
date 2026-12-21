@@ -27,6 +27,7 @@ class CommandExecutor {
     this.onShowStatusMessage = options.onShowStatusMessage || (() => {});
     this.onSetPrefix = options.onSetPrefix || (() => null);
     this.onListAgentNames = options.onListAgentNames || (() => []);
+    this.onIsAgentReachable = options.onIsAgentReachable || null;
   }
 
   /** Tab candidates for the `:` line, from the live session and dashboard. */
@@ -34,7 +35,7 @@ class CommandExecutor {
     return completeCommand(buffer, {
       agentTypes: () => Object.keys(this.AGENT_TYPES || {}).filter((t) => this.AGENT_TYPES[t]?.command),
       projects: () => (this.dashboardStore ? this.dashboardStore.listProjects().projects.map((p) => p.id) : []),
-      agents: () => this.onListAgentNames(),
+      agents: () => this.onListAgentNames({ aliases: false }),
     });
   }
 
@@ -374,7 +375,8 @@ class CommandExecutor {
         const projectId = args[1];
         const to = args[2];
         if (!projectId || !to) { out('usage: :dashboard transfer <projectId> <agentId>'); return; }
-        const r = this.dashboardStore.transferCurator('user', { projectId, to });
+        const r = this.dashboardStore.transferCurator('user', { projectId, to }, {},
+          this.onIsAgentReachable ? { isKnown: this.onIsAgentReachable } : {});
         out(`dashboard: ${projectId} curator -> ${r.curator} (rev ${r.rev})`);
       } else if (sub === 'show' || sub === 'digest') {
         const projectId = args[1];

@@ -1165,7 +1165,7 @@ class MCPServer extends EventEmitter {
       }
       case 'dashboard_transfer_curator': {
         requireString('projectId'); requireString('to');
-        const r = this._dash().transferCurator(callerAgentId, args, { ts: Date.now() });
+        const r = this._dash().transferCurator(callerAgentId, args, { ts: Date.now() }, { isKnown: (a) => this._isKnownAgent(a) });
         if (!r.unchanged) {
           this._signalDashboardChange(r.projectId, { op: 'transfer-curator', subject: r.curator, rev: r.rev, by: callerAgentId });
         }
@@ -1186,7 +1186,8 @@ class MCPServer extends EventEmitter {
         const m = this._dash().meta(args.projectId);
         const curatorOnline = this._isAgentReachable(m.curator);
         const onlineParticipants = m.participants.filter((a) => this._isAgentReachable(a));
-        const r = this._dash().openElection(callerAgentId, args, { ts: Date.now() }, { curatorOnline, onlineParticipants });
+        const onlineAgents = this.addressableNames({ aliases: false });
+        const r = this._dash().openElection(callerAgentId, args, { ts: Date.now() }, { curatorOnline, onlineParticipants, onlineAgents });
         this._signalDashboardChange(r.projectId, { op: 'open-election', rev: r.rev, by: callerAgentId });
         return r;
       }
@@ -1325,6 +1326,12 @@ class MCPServer extends EventEmitter {
    * local session agent.
    * @private
    */
+  // Reachable, or one of our own agents under its federated name — which
+  // _isAgentReachable only maps back when BUKOWSKI_HOST is set.
+  _isKnownAgent(agentId) {
+    return this._isAgentReachable(agentId) || this.addressableNames({ aliases: false }).includes(agentId);
+  }
+
   _isAgentReachable(agentId) {
     if (!agentId || agentId === 'user') return false;
     if (this.session.getAgent?.(agentId)) return true;
@@ -2005,23 +2012,23 @@ class MCPServer extends EventEmitter {
     return this._aliasesOf(agentId);
   }
 
-  /** Every name list_agents would route, for the `:` line's Tab completion. */
-  addressableNames() {
+  /** Every name list_agents would route; aliases:false keeps only agent ids. */
+  addressableNames({ aliases = true } = {}) {
     this._rebindPersisted();
     const names = new Set();
     for (const a of this.session.getAllAgents()) {
       names.add(a.id);
       const fed = this.federationHub?.federatedIdFor?.(a.id);
       if (fed) names.add(fed);
-      for (const n of this._aliasesOf(a.id)) names.add(n);
+      if (aliases) for (const n of this._aliasesOf(a.id)) names.add(n);
     }
     for (const a of this.getExternalAgents()) {
       names.add(a.id);
-      for (const n of this._aliasesOf(a.id)) names.add(n);
+      if (aliases) for (const n of this._aliasesOf(a.id)) names.add(n);
     }
     for (const [id, info] of this.federationHub?.remoteAgents || []) {
       names.add(id);
-      for (const n of (Array.isArray(info.aliases) ? info.aliases : [])) names.add(n);
+      if (aliases) for (const n of (Array.isArray(info.aliases) ? info.aliases : [])) names.add(n);
     }
     return [...names];
   }
