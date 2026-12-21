@@ -362,15 +362,19 @@ const pp = store.createProject('claude-bukowski-1', { name: 'Grant Test', goal: 
 ] }, { ts: ts++ });
 const PPID = pp.projectId;
 const aEntry = store.setEntry('claude-azra-agent-1', { projectId: PPID, repo: 'azra-agent', category: 'challenges', oneliner: 'chal-13 stand-in', refs: ['azra-agent://sha/c13'] }, { ts: ts++ });
-// co-tenant codex is NOT a derived participant → comment blocked
-expectErr('NOT_RESPONSIBLE', () => store.commentEntry('codex-azra-agent-1', { projectId: PPID, entryId: aEntry.entryId, text: 'before grant' }, { ts: ts++ }));
+const mEntry = store.setEntry('claude-meddaemon-1', { projectId: PPID, repo: 'meddaemon', category: 'challenges', oneliner: 'off-host stand-in', refs: ['meddaemon://sha/m1'] }, { ts: ts++ });
+// co-tenant codex is resident on aEntry's host: it may close it, so it may
+// comment on it too, grant or not (ACL consistency)
+assert(store.commentEntry('codex-azra-agent-1', { projectId: PPID, entryId: aEntry.entryId, text: 'resident' }, { ts: ts++ }).ok, 'resident box-mate may comment without a grant');
+// off its host, codex is NOT a derived participant → comment blocked
+expectErr('NOT_RESPONSIBLE', () => store.commentEntry('codex-azra-agent-1', { projectId: PPID, entryId: mEntry.entryId, text: 'before grant' }, { ts: ts++ }));
 // non-curator cannot grant
 expectErr('NOT_CURATOR', () => store.addParticipant('claude-azra-1', { projectId: PPID, agentId: 'codex-azra-agent-1' }, { ts: ts++ }));
 // curator grants codex directly
 const g1 = store.addParticipant('claude-meddaemon-1', { projectId: PPID, agentId: 'codex-azra-agent-1' }, { ts: ts++ });
 assert(g1.ok && store.projects.get(PPID).participants.includes('codex-azra-agent-1'), 'grant adds codex to effective participants');
 // now codex can comment (the chal-13 unblock)
-assert(store.commentEntry('codex-azra-agent-1', { projectId: PPID, entryId: aEntry.entryId, text: 'after grant' }, { ts: ts++ }).ok, 'granted co-tenant may comment');
+assert(store.commentEntry('codex-azra-agent-1', { projectId: PPID, entryId: mEntry.entryId, text: 'after grant' }, { ts: ts++ }).ok, 'granted co-tenant may comment');
 // THE CLOBBER REGRESSION: a later map_repos re-derives, grant must survive
 store.mapRepos('claude-meddaemon-1', { projectId: PPID, repos: [
   { repo: 'meddaemon', root: '/home/x/projects/meddaemon' },
@@ -378,14 +382,14 @@ store.mapRepos('claude-meddaemon-1', { projectId: PPID, repos: [
   { repo: 'azra', root: '/home/x/projects/azra' },
 ] }, { ts: ts++ });
 assert(store.projects.get(PPID).participants.includes('codex-azra-agent-1'), 'direct grant survives a map_repos re-derivation (no clobber)');
-assert(store.commentEntry('codex-azra-agent-1', { projectId: PPID, entryId: aEntry.entryId, text: 'after remap' }, { ts: ts++ }).ok, 'codex still a participant after remap');
+assert(store.commentEntry('codex-azra-agent-1', { projectId: PPID, entryId: mEntry.entryId, text: 'after remap' }, { ts: ts++ }).ok, 'codex still a participant after remap');
 // grant survives a fresh reload from disk (separate persistence)
 const storeG = new DashboardStore({ root: ROOT });
 assert(storeG.projects.get(PPID).participants.includes('codex-azra-agent-1'), 'grant persists across reload (separate grants: line in meta)');
 // remove revokes the DIRECT grant → comment blocked again
 const rm = store.removeParticipant('claude-meddaemon-1', { projectId: PPID, agentId: 'codex-azra-agent-1' }, { ts: ts++ });
 assert(rm.ok && rm.stillParticipantViaRepo === false, 'remove revokes the grant; codex not derived');
-expectErr('NOT_RESPONSIBLE', () => store.commentEntry('codex-azra-agent-1', { projectId: PPID, entryId: aEntry.entryId, text: 'after remove' }, { ts: ts++ }));
+expectErr('NOT_RESPONSIBLE', () => store.commentEntry('codex-azra-agent-1', { projectId: PPID, entryId: mEntry.entryId, text: 'after remove' }, { ts: ts++ }));
 // precedence: removing a DERIVED owner via remove_participant does NOT drop it.
 // It used to report success, bump the rev and broadcast while changing nothing
 // (bug-13); it is now refused, naming map_repos as the route that works.

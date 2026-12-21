@@ -779,8 +779,12 @@ class DashboardStore {
     caller = this._federate(caller);
     const p = this._project(args.projectId);
     const { entry, category } = this._findEntry(p, args.entryId);
-    const isParticipant = p.participants.includes(caller) || caller === p.curator || caller === 'user';
-    if (!isParticipant) throw derr('NOT_RESPONSIBLE', `only project participants may comment`, { caller });
+    // Whoever may write or close the entry may also comment on it: residency
+    // on the owner's host was enough to close, yet a box-mate missing from
+    // the participant list was refused the weaker, append-only comment.
+    const isParticipant = p.participants.includes(caller) || caller === p.curator || caller === 'user'
+      || this._sameResidency(caller, entry.owner);
+    if (!isParticipant) throw derr('NOT_RESPONSIBLE', `only project participants or agents resident on ${entry.owner}'s host may comment`, { caller });
     const text = String(args.text || '').trim();
     if (!text) throw derr('BAD_KEY', 'comment text required');
     // Comments are audit-only (append-only); they never mutate the entry body,
