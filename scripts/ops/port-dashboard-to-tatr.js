@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Port a legacy JsonMarkdown dashboard (one .md file per category) to tatr form
-// (one dir per entry: entries/<id>/TASK.md + git history), by reusing
+// (one dir per entry: tasks/<huid>/TASK.md + git history), by reusing
 // TatrStore's explode-on-persist. Read-only on the source; writes a fresh dst.
 //
 // Usage:
@@ -45,8 +45,8 @@ for (const d of fs.readdirSync(dst, { withFileTypes: true })) {
 }
 
 // 2) Load via TatrStore (base loader reads the legacy <category>.md into memory
-//    because no entries/ dirs exist), then persist each project → fan out to
-//    entries/<id>/TASK.md and git-commit. This IS the explode.
+//    because no tasks/ dirs exist), then persist each project → fan out to
+//    tasks/<huid>/TASK.md and git-commit. This IS the explode.
 const store = new TatrStore({ root: dst });
 let projects = 0;
 let entries = 0;
