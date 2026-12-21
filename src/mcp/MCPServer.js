@@ -22,6 +22,7 @@ const { resolvePaneAgent, parseStat } = require('../utils/procTree');
  * Communication is via Unix socket in /tmp/bukowski-mcp-<pid>.sock
  */
 const { AliasStore } = require('./AliasStore');
+const { HintEngine } = require('./Hints');
 const { readSessionTitle, transcriptClaimsAlias } = require('../utils/agentSessions');
 
 class MCPServer extends EventEmitter {
@@ -565,11 +566,12 @@ class MCPServer extends EventEmitter {
           // A tool call is proof the turn is still active — slide the busy
           // window so a long-but-active turn never trips the stale-busy TTL.
           this._touchBusy(callerAgentId);
-          const result = await this._handleToolCall(
+          let result = await this._handleToolCall(
             params.name,
             params.arguments,
             callerAgentId
           );
+          result = this._withHints(callerAgentId, params.name, params.arguments, result);
           this._sendResult(socket, id, {
             content: [{ type: 'text', text: JSON.stringify(result, null, 2) }]
           });
@@ -2155,6 +2157,21 @@ class MCPServer extends EventEmitter {
       return false;
     }
     return true;
+  }
+
+  /**
+   * Attach ADR 0004 hints to a tool result. Keyed by the agent's CLI session
+   * (ADR 0003), else its seat. A hint failure never fails the tool call.
+   * @private
+   */
+  _withHints(agentId, tool, args, result) {
+    try {
+      this.hints ||= new HintEngine();
+      const key = this.session.getAgent?.(agentId)?.agentSessionId || agentId;
+      return this.hints.apply(key, tool, args, result);
+    } catch {
+      return result;
+    }
   }
 
   /**

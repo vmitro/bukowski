@@ -51,6 +51,7 @@ scripts=(
   "$here/47-bridge-tool-skew.js"
   "$here/48-receiver-identity.js"
   "$here/49-alt-prefix.js"
+  "$here/50-reply-hints.js"
   "$here/19-stale-federated-roster.js"
   "$here/03-federation.js"
   "$here/09-external-agent-federation.js"
