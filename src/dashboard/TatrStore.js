@@ -49,7 +49,11 @@ const OUR_STATES = new Set(['in_progress', 'wontfix', 'promoted']);
 
 function serializeTask(e, category, extra = []) {
   const closed = e.status === 'closed' || e.status === 'wontfix' || e.status === 'promoted';
-  const tags = [category, ...(e.tags || []).filter((t) => t !== category)];
+  // A project's entries also carry `project:<pid>` (from the PROJECT extra),
+  // so `tatr ls :project:<pid>` selects them in a repo several projects share.
+  const pid = (extra.find(([k]) => k === 'PROJECT') || [])[1];
+  const auto = pid ? [category, `project:${pid}`] : [category];
+  const tags = [...auto, ...(e.tags || []).filter((t) => !auto.includes(t))];
   const props = [
     ['STATUS', closed ? 'CLOSED' : 'OPEN'],
     ['PRIORITY', e.priority ?? 0],
@@ -130,7 +134,7 @@ function parseTask(text) {
     links: csv(fm.LINKS).map(parseLink),
     causal_parent: fm.CAUSAL_PARENT || null,
     repo: fm.REPO || null,
-    tags: list(fm.TAGS).filter((t) => t !== category),
+    tags: list(fm.TAGS).filter((t) => t !== category && t !== `project:${fm.PROJECT}`),
     body,
     ts: fm.TS ? Number(fm.TS) : Date.now(),
     rev: fm.REV ? Number(fm.REV) : 0,

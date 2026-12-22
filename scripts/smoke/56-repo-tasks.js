@@ -108,6 +108,10 @@ if (!bin) {
   store.setGoal('user', { projectId: pid, goal: 'g2' }, { ts: 8 }); // any write flushes the env-off entry into repo-a
   const run = (...a) => execFileSync(bin, a, { cwd: repoA, encoding: 'utf-8' });
   ok(/human task/.test(run('ls')) && /edited in vim/.test(run('ls')) && !/INVALID/.test(run('ls')), 'tatr ls in the repo shows ours and the human one');
+  const mine = run('ls', `:project:${pid}`);
+  ok(/edited in vim/.test(mine) && !/human task/.test(mine), 'tatr ls :project:<pid> selects the project');
+  ok(store.queryEntries('user', { projectId: pid, status: 'all' }).entries.every((x) => !(x.tags || []).some((t) => t.startsWith('project:'))),
+    'the project tag stays out of the board tags');
   run('ls', '-update', 'close', ':bugs');
   store = open();
   const bugs = store.queryEntries('user', { projectId: pid, status: 'all', category: 'bugs' }).entries.filter((x) => x.repo === 'a');
