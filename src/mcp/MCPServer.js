@@ -560,8 +560,12 @@ class MCPServer extends EventEmitter {
         try {
           if (typeof params?.to !== 'string' || !params.to) throw new Error('user_reply requires to');
           if (typeof params?.text !== 'string' || !params.text) throw new Error('user_reply requires text');
+          // The asker's conversation, if the sink carried it back, beats the
+          // seat: a seat id changes on restart and may be someone else's by
+          // the time the human answers (bug-51, ADR 0003).
+          const to = this._agentBySession(params.agentSessionId) || params.to;
           const result = this._sendFipaMessage(
-            'inform', 'user', params.to, params.text,
+            'inform', 'user', to, params.text,
             params.conversationId || null, params.inReplyTo || null,
             { via: params.via || 'sink' }
           );
@@ -1556,6 +1560,8 @@ class MCPServer extends EventEmitter {
         cwd: process.cwd(),
       },
       agentName: this.session?.getAgent?.(localFrom)?.name || null,
+      // Echoed back in user_reply so the answer finds the asker after a restart.
+      agentSessionId: this._identitySessionOf(localFrom),
       text,
       ts: message._timestamp || Date.now(),
     };

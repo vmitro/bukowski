@@ -129,6 +129,25 @@ async function main() {
   await env.server._handleRequest(s2, st2, { id: 4, method: 'user_reply', params: { to: 'nobody-9', text: 'x' } });
   ok(s2.reply(4)?.error, 'unknown agent refused');
 
+  console.log('6b. a reply follows the asker\'s conversation, not its seat (bug-51)');
+  const env2 = setup();
+  const agents2 = env2.server.session.getAllAgents();
+  agents2[0].identitySessionId = 'cli-A';
+  const s4 = new FakeSocket();
+  const st4 = { agentId: null, buffer: '' };
+  await env2.server._handleRequest(s4, st4, { id: 1, method: 'initialize', params: { role: 'user-sink' } });
+  await env2.server._handleToolCall('notify_user', { text: 'q?' }, 'claude-1');
+  ok(s4.pushes()[0]?.params?.agentSessionId === 'cli-A', 'push carries the asker\'s agentSessionId');
+  // Restart: the asker comes back on claude-2, and claude-1 is now someone else.
+  agents2[0].identitySessionId = 'cli-B';
+  agents2.push({ id: 'claude-2', type: 'claude', name: 'Builder', identitySessionId: 'cli-A' });
+  await env2.server._handleRequest(s4, st4, { id: 2, method: 'user_reply', params: {
+    to: 'claude-1', agentSessionId: 'cli-A', text: 'answer' } });
+  ok(env2.toAgent.at(-1)?.to === 'claude-2', `delivered to the asker's new seat (${env2.toAgent.at(-1)?.to})`);
+  await env2.server._handleRequest(s4, st4, { id: 3, method: 'user_reply', params: {
+    to: 'claude-1', agentSessionId: 'cli-gone', text: 'answer' } });
+  ok(env2.toAgent.at(-1)?.to === 'claude-1', 'unknown session falls back to the seat');
+
   console.log('7. a closed sink is dropped');
   s2.emit('close');
   ok(!env.server.userSinks.has(s2), 'sink removed on close');
