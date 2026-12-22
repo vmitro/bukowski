@@ -87,6 +87,7 @@ async function main() {
   ok(pp.urgency === 'blocking' && pp.expectsReply === true, 'urgency + expectsReply survive');
   ok(/twenty-two/.test(pp.spoken || ''), 'spoken survives');
   ok(/polyfill/.test(pp.text), 'text is the message');
+  ok(Array.isArray(pp.aliases) && pp.aliases.length === 0, 'aliases listed (none yet)');
 
   console.log('3. plain to:user sends reach the sink without notify_user fields');
   server._sendFipaMessage('inform', 'claude-1', 'user', 'plain');
@@ -133,11 +134,13 @@ async function main() {
   const env2 = setup();
   const agents2 = env2.server.session.getAllAgents();
   agents2[0].identitySessionId = 'cli-A';
+  env2.server.agentAliases.set('Rook', 'claude-1');
   const s4 = new FakeSocket();
   const st4 = { agentId: null, buffer: '' };
   await env2.server._handleRequest(s4, st4, { id: 1, method: 'initialize', params: { role: 'user-sink' } });
   await env2.server._handleToolCall('notify_user', { text: 'q?' }, 'claude-1');
   ok(s4.pushes()[0]?.params?.agentSessionId === 'cli-A', 'push carries the asker\'s agentSessionId');
+  ok(s4.pushes()[0]?.params?.aliases?.join() === 'Rook', 'push carries the asker\'s self-chosen alias');
   // Restart: the asker comes back on claude-2, and claude-1 is now someone else.
   agents2[0].identitySessionId = 'cli-B';
   agents2.push({ id: 'claude-2', type: 'claude', name: 'Builder', identitySessionId: 'cli-A' });

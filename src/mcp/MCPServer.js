@@ -1560,6 +1560,8 @@ class MCPServer extends EventEmitter {
         cwd: process.cwd(),
       },
       agentName: this.session?.getAgent?.(localFrom)?.name || null,
+      // Self-chosen names (register_agent alias): the phone speaks them ("aka Rook").
+      aliases: this._aliasesOf(localFrom),
       // Echoed back in user_reply so the answer finds the asker after a restart.
       agentSessionId: this._identitySessionOf(localFrom),
       text,
