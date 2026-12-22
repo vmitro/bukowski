@@ -96,12 +96,9 @@ class PeerRegistry extends EventEmitter {
       if (this.peerFile) {
         try { fs.unlinkSync(this.peerFile); } catch { /* ignore */ }
       }
-      // NOTE: we deliberately do NOT unlink the base-host lock here. It is
-      // keyed on session id and must survive our exit so a different session
-      // launched in the same cwd suffixes instead of inheriting our bare host
-      // (and with it our federated id + observers' cached aliases). Our own
-      // session's relaunch reclaims the bare host via the session-id match in
-      // _claimBaseHost.
+      // NOTE: we deliberately do NOT unlink the base-host lock here. Our own
+      // session's relaunch refreshes it via the session-id match in
+      // _claimBaseHost; any other session reclaims it once our pid is dead.
     };
     process.on('exit', this._exitHandler);
     return this.host;
@@ -132,7 +129,7 @@ class PeerRegistry extends EventEmitter {
     if (this.peerFile) {
       try { fs.unlinkSync(this.peerFile); } catch { /* ignore */ }
     }
-    // The base-host lock is intentionally left in place (session-id pinned);
+    // The base-host lock is intentionally left in place (stale once we die);
     // see _exitHandler for why. We only drop our reference to it.
     this._hostLockPath = null;
     if (this._exitHandler) {
@@ -267,20 +264,19 @@ class PeerRegistry extends EventEmitter {
    * The owner writes `<pid>:<sessionId>` into a lock file created with the 'wx'
    * (O_CREAT|O_EXCL) flag, so exactly one concurrent creator succeeds.
    *
-   * Ownership is keyed on SESSION ID, not pid. We reclaim the bare host only
-   * when the lock belongs to our own session (a resume/relaunch of the same
-   * session, same session id but a fresh pid). A lock held by a DIFFERENT
-   * session keeps us on a suffixed host even after that session dies — we must
-   * never inherit its bare host, because the federated id (claude-<host>-N) and
-   * every observer's cached alias are derived from it, so inheriting the name
-   * silently rebinds the dead session's traffic to us (the collision this fix
-   * closes). The lock therefore persists across exit (see _exitHandler/stop):
-   * the bare host stays pinned to the session that first claimed it.
+   * The bare host belongs to a LIVE owner. A lock whose owner process is
+   * alive keeps everyone else on a suffixed host, so two live instances in the
+   * same dir never share a federated id (claude-<host>-N). Our own session
+   * (same session id, fresh pid: a resume/relaunch) takes it back at once.
    *
-   * Legacy locks (pre-fix, bare pid, no session id) are the one exception: we
-   * can't prove whose session they belonged to, so a dead legacy owner is
-   * treated as stale and reclaimed once (letting the first restart onto this
-   * code take the bare name); a live legacy owner still keeps it.
+   * A lock whose owner process is dead is stale and is reclaimed by whoever
+   * starts next, our session or not. Pinning the name to a dead session (as
+   * f920e2a did) left a free claude-<host>-1 unclaimable for good once that
+   * session was not resumed (bug-50). Identity that must survive a seat
+   * change follows the agent session (ADR 0003), not the federated id. The
+   * lock persists across exit (see _exitHandler/stop) so a relaunch of the
+   * same session still finds and refreshes it. Legacy locks (bare pid, no
+   * session id) follow the same rule.
    * @private
    */
   _claimBaseHost(base) {
@@ -302,19 +298,30 @@ class PeerRegistry extends EventEmitter {
         if (mine) {
           // Our own session relaunching — reclaim the bare host, refreshing the
           // lock so its pid reflects the live process.
-          try { fs.unlinkSync(lockPath); } catch { /* raced with a sibling */ }
+          this._unlinkIfUnchanged(lockPath, owner);
           continue;
         }
-        if (owner.sessionId) return false; // foreign session pins the bare host → suffix
-        // Legacy lock without a session id: reclaim only if its pid is dead.
+        // Another session: the bare host is free once its owner is dead.
         if (!Number.isInteger(owner.pid) || !isPidAlive(owner.pid)) {
-          try { fs.unlinkSync(lockPath); } catch { /* another instance beat us to it */ }
+          this._unlinkIfUnchanged(lockPath, owner);
           continue;
         }
-        return false; // live legacy owner holds the base host → we suffix
+        return false; // live owner holds the base host → we suffix
       }
     }
     return false;
+  }
+
+  /**
+   * Remove a lock only if it still holds the tag we judged. Two starters can
+   * both see the same dead lock; without the re-read the slower one would
+   * unlink the faster one's fresh claim and both would take the bare host.
+   * @private
+   */
+  _unlinkIfUnchanged(lockPath, owner) {
+    const now = this._readOwnerTag(lockPath);
+    if (now.pid !== owner.pid || now.sessionId !== owner.sessionId) return;
+    try { fs.unlinkSync(lockPath); } catch { /* another instance beat us to it */ }
   }
 
   _scan() {
