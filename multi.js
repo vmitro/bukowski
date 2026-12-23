@@ -45,6 +45,7 @@ const { OverlayManager } = require('./src/ui/OverlayManager');
 const { MCPServer } = require('./src/mcp/MCPServer');
 const { PeerRegistry } = require('./src/federation/PeerRegistry');
 const { FederationHub } = require('./src/federation/FederationHub');
+const { createPresence } = require('./src/events/presence');
 const { SshJoin } = require('./src/federation/sshJoin');
 const { machineHost: resolveMachineHost } = require('./src/utils/host');
 const { FIPAMessage: FIPAMessageClass } = require('./src/acl/FIPAMessage');
@@ -1376,6 +1377,39 @@ terminal.registerSignalHandlers();
       // federatable now that weren't announced during startup).
       setTimeout(() => { try { federationHub.resyncRoster(); } catch { /* ignore */ } }, 1500);
 
+      // agent:<id>:presence up/down, as this instance sees the roster (todo-2).
+      // Derived and injected locally on every instance, never forwarded; see
+      // src/events/presence.js for why.
+      const presence = mcpServer.eventBus ? createPresence({
+        bus: mcpServer.eventBus,
+        host: resolvedHost,
+        list: () => [
+          ...session.getAllAgents().filter(isFederatable).map((a) => ({
+            id: federatedIdFor(a), type: a.type, kind: 'pane', via: resolvedHost,
+          })),
+          ...Array.from(federationHub.remoteAgents.values())
+            .filter((r) => r.federatedId && federationHub.peers.has(r.via))
+            .map((r) => ({ id: r.federatedId, type: r.type, kind: r.kind, via: r.peerHost })),
+        ],
+      }) : null;
+      let presencePending = null;
+      const refreshPresence = () => {
+        if (!presence || presencePending) return;
+        // Coalesce a burst (a peer's whole roster arriving) into one diff.
+        presencePending = setTimeout(() => { presencePending = null; presence.refresh(); }, 250);
+        if (presencePending.unref) presencePending.unref();
+      };
+      session.on('agent:added', refreshPresence);
+      session.on('agent:removed', refreshPresence);
+      federationHub.on('roster', refreshPresence);
+      federationHub.on('peer:connected', refreshPresence);
+      federationHub.on('peer:disconnected', refreshPresence);
+      // A pty that spawns late, or a hello reconcile that drops agents without
+      // a roster event, is caught by the slow tick.
+      const presenceTimer = setInterval(refreshPresence, 30000);
+      if (presenceTimer.unref) presenceTimer.unref();
+      setTimeout(refreshPresence, 1500);
+
       // --join: federate with a remote bukowski over SSH. The tunnel forwards
       // our fed socket both ways and plants static peers on each side; the
       // existing dial/dedup machinery meshes the two hubs from there.
@@ -1405,6 +1439,8 @@ terminal.registerSignalHandlers();
 
       terminal.onShutdown(() => {
         try { clearInterval(rosterResyncTimer); } catch { /* ignore */ }
+        try { clearInterval(presenceTimer); clearTimeout(presencePending); } catch { /* ignore */ }
+        try { session.off('agent:added', refreshPresence); session.off('agent:removed', refreshPresence); } catch { /* ignore */ }
         try { session.off('agent:added', onAgentAdded); } catch { /* ignore */ }
         try { session.off('agent:removed', onAgentRemoved); } catch { /* ignore */ }
         try { ipcHub.attachFederation(null); } catch { /* ignore */ }

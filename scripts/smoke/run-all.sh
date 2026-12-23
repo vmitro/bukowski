@@ -59,6 +59,7 @@ scripts=(
   "$here/55-tatr-format.js"
   "$here/56-repo-tasks.js"
   "$here/57-host-reclaim.js"
+  "$here/58-presence-events.js"
   "$here/19-stale-federated-roster.js"
   "$here/03-federation.js"
   "$here/09-external-agent-federation.js"

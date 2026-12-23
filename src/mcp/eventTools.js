@@ -10,7 +10,7 @@ const EVENT_TOOLS = [
     inputSchema: {
       type: 'object', required: ['topic'],
       properties: {
-        topic: { type: 'string', description: 'kind[:scope]:name, colon-namespaced, free-form (no registration). Conventions: repo:<name>:commits, deploy:<name>:lifecycle, dashboard:<project>:entries, agent:<id>:status' },
+        topic: { type: 'string', description: 'kind[:scope]:name, colon-namespaced, free-form (no registration). Conventions: repo:<name>:commits, deploy:<name>:lifecycle, dashboard:<project>:entries, agent:<id>:status; agent:<id>:presence (up/down) is published by bukowski itself' },
         payload: { description: 'arbitrary JSON fact (<=4096 bytes stringified); link larger artifacts, do not inline them' },
       },
     },
