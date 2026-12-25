@@ -287,10 +287,13 @@ class Compositor {
         const maxScroll = Math.max(0, contentHeight - pane.bounds.height);
         // Only detect atBottom when there's scrollable content
         // Otherwise preserve current followTail state
+        // A pane that follows the tail stays at the tail, whatever its offset
+        // says: under load the offset lags the content (output landed since
+        // the last frame, or a reflow froze it at the stable height), and
+        // judging by geometry alone unpinned it a few lines off the bottom.
         const currentFollowTail = this.followTail.get(pane.id);
-        const atBottom = maxScroll > 0
-          ? (scrollY >= maxScroll - 1)
-          : (currentFollowTail !== false);
+        const atBottom = currentFollowTail !== false
+          || (maxScroll > 0 && scrollY >= maxScroll - 1);
 
         this.resizeCache.set(pane.id, { scrollY, atBottom });
       }
@@ -1458,7 +1461,11 @@ class Compositor {
 
     // Check if at bottom (use live height for accurate detection)
     const liveMaxScroll = Math.max(0, liveHeight - pane.bounds.height);
-    const atBottom = scrollY >= liveMaxScroll - 2;  // 2px tolerance
+    // Scrolling down into the clamp is reaching the bottom, even when the
+    // clamp used the stable height of a reflow and the live content is
+    // already further down; the next frame snaps to the real tail.
+    const atBottom = scrollY >= liveMaxScroll - 2  // 2px tolerance
+      || (delta > 0 && scrollY >= maxScroll);
 
     if (atBottom) {
       // At bottom - follow tail, clear lock
