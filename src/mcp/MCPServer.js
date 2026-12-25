@@ -39,6 +39,32 @@ function normalizeOptions(options) {
     .map(([key, label]) => ({ key: String(key), label: label.trim() }));
   return out.length ? out : null;
 }
+
+/** A BCP 47 language tag as the phone's speech engine takes it ("de", "en-GB"). */
+const LANG_TAG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
+function normalizeLang(lang, what = 'lang') {
+  if (lang === undefined || lang === null || lang === '') return null;
+  if (typeof lang !== 'string' || !LANG_TAG.test(lang)) {
+    throw new Error(`notify_user ${what} must be a language tag like "de" or "en-GB"`);
+  }
+  return lang;
+}
+
+/**
+ * notify_user `parts` → [{text, lang?}] or null: the spoken form of a message
+ * that mixes languages, read in order, each in its own voice.
+ */
+function normalizeParts(parts) {
+  if (parts === undefined || parts === null) return null;
+  if (!Array.isArray(parts)) throw new Error('notify_user parts must be an array of {text, lang}');
+  const out = parts
+    .filter((p) => p && typeof p.text === 'string' && p.text.trim())
+    .map((p) => {
+      const lang = normalizeLang(p.lang, 'parts[].lang');
+      return lang ? { text: p.text.trim(), lang } : { text: p.text.trim() };
+    });
+  return out.length ? out : null;
+}
 const { readSessionTitle, transcriptClaimsAlias } = require('../utils/agentSessions');
 
 class MCPServer extends EventEmitter {
@@ -968,6 +994,10 @@ class MCPServer extends EventEmitter {
         const meta = { urgency: args.urgency || 'answer', expectsReply: args.expectsReply === true };
         if (typeof args.re === 'string' && args.re) meta.re = args.re;
         if (typeof args.spoken === 'string' && args.spoken) meta.spoken = args.spoken;
+        const lang = normalizeLang(args.lang);
+        if (lang) meta.lang = lang;
+        const parts = normalizeParts(args.parts);
+        if (parts) meta.parts = parts;
         // Choices travel as plain text, so every surface (ChatPane, phone,
         // speech) shows them with no menu UI; the structured copy is for a
         // sink that wants buttons. Any reply that is not a key is free text.
@@ -978,7 +1008,9 @@ class MCPServer extends EventEmitter {
           meta.expectsReply = true;
           const list = options.map((o) => `${o.key}) ${o.label}`).join('\n');
           text += `\n\n${list}\n(reply with a key, or answer in your own words)`;
-          if (meta.spoken) meta.spoken += ' Options: ' + options.map((o) => `${o.key}, ${o.label}.`).join(' ');
+          const said = 'Options: ' + options.map((o) => `${o.key}, ${o.label}.`).join(' ');
+          if (meta.spoken) meta.spoken += ' ' + said;
+          if (meta.parts) meta.parts.push(lang ? { text: said, lang } : { text: said });
         }
         return this._sendFipaMessage('inform', callerAgentId, 'user', text,
           args.conversationId, args.inReplyTo, meta);
@@ -1567,7 +1599,7 @@ class MCPServer extends EventEmitter {
       text,
       ts: message._timestamp || Date.now(),
     };
-    for (const k of ['re', 'urgency', 'expectsReply', 'spoken', 'options']) {
+    for (const k of ['re', 'urgency', 'expectsReply', 'spoken', 'options', 'lang', 'parts']) {
       if (meta[k] !== undefined) params[k] = meta[k];
     }
     const line = JSON.stringify({ jsonrpc: '2.0', method: 'notifications/user/message', params }) + '\n';

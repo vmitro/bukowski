@@ -15,6 +15,12 @@ const USER_TOOLS = [
         urgency: { type: 'string', enum: ['fyi', 'answer', 'blocking'], description: 'fyi = no notification, digest only; answer (default) = notification; blocking = you are stopped until the human decides (high priority, read aloud while driving)' },
         expectsReply: { type: 'boolean', description: 'true if you are waiting for the human to answer' },
         spoken: { type: 'string', description: 'Optional short speech-friendly version of text — no code, paths or markdown. Read aloud instead of text.' },
+        lang: { type: 'string', description: 'Language of the message as a BCP 47 tag, e.g. "de", "en-GB". The phone reads it in that voice. Omit it and the phone guesses per sentence.' },
+        parts: {
+          type: 'array',
+          items: { type: 'object', required: ['text'], properties: { text: { type: 'string' }, lang: { type: 'string' } } },
+          description: 'For a message that mixes languages: its spoken form as pieces read in order, each in its own voice, e.g. [{"text": "The build log says:", "lang": "en"}, {"text": "Kein Speicherplatz mehr.", "lang": "de"}]. Read aloud instead of spoken/text; a piece without lang takes `lang`.',
+        },
         conversationId: { type: 'string', description: 'Continue an existing thread with the human' },
         inReplyTo: { type: 'string', description: 'Message id this answers' },
         options: {

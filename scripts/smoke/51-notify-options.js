@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Regression: notify_user carries choices as `options` (ADR 0002).
+// Regression: notify_user carries choices as `options` (ADR 0002), and the
+// speech language as `lang` / mixed-language `parts`.
 //
 // Agents asked the human to pick from 1/2/3 in their own terminal menus,
 // which no phone or speech surface can show. `options` now travels both as a
@@ -43,6 +44,29 @@ const call = (args) => fake._handleToolCall('notify_user', args, 'claude-1');
   let threw = false;
   try { await call({ text: 'x', options: 'ZeroMQ or sockets' }); } catch { threw = true; }
   ok(threw, 'a string for options is refused');
+
+  // Language: one tag for the message, or pieces for mixed speech.
+  await call({ text: 'Kein Platz', lang: 'de' });
+  m = sent.at(-1);
+  ok(m.meta.lang === 'de' && !('parts' in m.meta), 'lang travels in meta');
+
+  await call({ text: 'Log: Kein Platz', lang: 'en-GB',
+    parts: [{ text: 'The log says:' }, { text: ' Kein Platz. ', lang: 'de' }, { text: '  ' }],
+    options: { 1: 'clean up' } });
+  m = sent.at(-1);
+  ok(JSON.stringify(m.meta.parts.slice(0, 2)) === '[{"text":"The log says:"},{"text":"Kein Platz.","lang":"de"}]',
+    'parts trimmed, empty pieces dropped, own lang kept');
+  ok(m.meta.parts.length === 3 && m.meta.parts[2].lang === 'en-GB' && /Options: 1, clean up\./.test(m.meta.parts[2].text),
+    'options read as a last piece in the message language');
+
+  for (const bad of [{ lang: 'German' }, { lang: 7 }, { parts: 'mixed' }, { parts: [{ text: 'x', lang: 'de_DE!' }] }]) {
+    threw = false;
+    try { await call({ text: 'x', ...bad }); } catch { threw = true; }
+    ok(threw, `refused: ${JSON.stringify(bad)}`);
+  }
+
+  const props = USER_TOOLS.find((t) => t.name === 'notify_user').inputSchema.properties;
+  ok(props.lang && props.parts && props.parts.type === 'array', 'lang and parts advertised in the tool schema');
 
   const schema = USER_TOOLS.find((t) => t.name === 'notify_user').inputSchema.properties.options;
   ok(schema && schema.type === 'object', 'options advertised as an object in the tool schema');
