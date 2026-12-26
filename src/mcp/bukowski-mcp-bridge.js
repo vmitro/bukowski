@@ -516,8 +516,12 @@ function tryConnectToBukowski() {
       envAgent: process.env.BUKOWSKI_AGENT_ID,
     });
 
-    // Use session agent ID if running inside bukowski, otherwise generate external ID
-    const sessionAgentId = ASSIGNED_AGENT_ID || process.env.BUKOWSKI_AGENT_ID || null;
+    // Use session agent ID if running inside bukowski, otherwise generate external ID.
+    // The env id was issued by the instance named in BUKOWSKI_MCP_SOCKET; once
+    // discovery bound us elsewhere (a spare inherited it, bug-22) it means
+    // some other instance's pane, so it is not claimed there.
+    const envAgentId = socketPath === process.env.BUKOWSKI_MCP_SOCKET ? process.env.BUKOWSKI_AGENT_ID : null;
+    const sessionAgentId = ASSIGNED_AGENT_ID || envAgentId || null;
 
     // Send init message (fire and forget - don't block)
     // Include ancestor PIDs so MCPServer can match to session agent by PTY PID,
@@ -910,7 +914,11 @@ async function handleRequest(request) {
             experimental: { 'claude/channel': {} }
           },
           serverInfo: { name: 'bukowski-mcp-bridge', version: '1.0.0' },
-          instructions: seatInstructions(ASSIGNED_AGENT_ID || process.env.BUKOWSKI_AGENT_ID || null),
+          // The seat the instance gave us once bound (it may refuse a claim,
+          // bug-22); before that, what we will claim.
+          instructions: seatInstructions(agentId || ASSIGNED_AGENT_ID
+            || (!boundSocketPath || boundSocketPath === process.env.BUKOWSKI_MCP_SOCKET ? process.env.BUKOWSKI_AGENT_ID : null)
+            || null),
         }
       });
       // What the CLIENT told us about itself.

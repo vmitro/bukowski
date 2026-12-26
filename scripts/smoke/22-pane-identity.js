@@ -195,12 +195,35 @@ if (!fs.existsSync('/proc/self/stat')) {
     ok(r2.assigned === 'codex-azra-agent-1', 'an unrelated bridge still gets a cwd-named id');
     ok(srv2.externalAgents.has('codex-azra-agent-1'), 'and is tracked as external');
 
-    // An explicit BUKOWSKI_AGENT_ID still outranks everything.
+    // A claimed id is only as good as the pane behind it (bug-22): a
+    // pre-warmed spare inherits one pane's BUKOWSKI_AGENT_ID and serves
+    // another. A claim for a pane this session lacks loses to containment...
     const srv3 = makeServer(pane);
     const r3 = await initialize(srv3, {
       agentType: 'codex', agentId: 'codex-7', pid: process.pid, cwd: '/tmp',
     });
-    ok(r3.assigned === 'codex-7', 'an explicit agentId still wins');
+    ok(r3.assigned === 'codex-1', 'a claim for a pane we do not have loses to the pane we run in');
+    // ...and with no pane around us either, it is not honoured at all.
+    const srv4 = makeServer({ id: 'codex-1', type: 'codex', pty: { pid: 999999996 } });
+    const r4 = await initialize(srv4, {
+      agentType: 'codex', agentId: 'codex-7', pid: process.pid, cwd: '/home/x/projects/azra-agent',
+    });
+    ok(r4.assigned === 'codex-azra-agent-1', 'a claim for no pane at all gets an external id');
+    // A real pane's id claimed from outside every pane tree is the codex
+    // case (daemon-owned bridge, --agent-id): still honoured.
+    const srv5 = makeServer({ id: 'codex-1', type: 'codex', pty: { pid: 999999996 } });
+    const r5 = await initialize(srv5, {
+      agentType: 'codex', agentId: 'codex-1', pid: process.pid, cwd: '/tmp',
+    });
+    ok(r5.assigned === 'codex-1', 'a claim for an existing pane from outside any pane is honoured');
+    // Inside one pane claiming another: containment wins.
+    const other = { id: 'claude-2', type: 'claude', pty: { pid: 999999995 } };
+    const srv6 = makeServer(pane);
+    srv6.session = { getAllAgents: () => [pane, other], getAgent: (id) => [pane, other].find((a) => a.id === id) || null };
+    const r6 = await initialize(srv6, {
+      agentType: 'codex', agentId: 'claude-2', pid: process.pid, cwd: '/tmp',
+    });
+    ok(r6.assigned === 'codex-1', 'a claim for another pane loses to the pane we run in');
   }
 
   if (failed > 0) {

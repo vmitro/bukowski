@@ -509,10 +509,16 @@ class MCPServer extends EventEmitter {
         // Priority: agentId > ppid match > agentType (external) > null
         let assignedId = null;
 
-        if (params?.agentId) {
-          // Explicit session agent ID (from BUKOWSKI_AGENT_ID env)
-          assignedId = params.agentId;
-        } else if (params?.pid || params?.ancestorPids?.length) {
+        // A claimed id (--agent-id, or BUKOWSKI_AGENT_ID) is taken only if it
+        // names a pane of THIS session, and containment beats it: an env can
+        // be inherited by a pre-warmed spare that serves another pane or
+        // another instance (bug-22), so a claim for a pane we do not have, or
+        // from inside a different pane, is a rumour, not an identity.
+        const claimed = params?.agentId && this.session?.getAgent?.(params.agentId) ? params.agentId : null;
+        if (params?.agentId && !claimed) {
+          this.emit('agent:claim_rejected', { agentId: params.agentId, reason: 'no such pane', bug: 'bug-22' });
+        }
+        if (params?.pid || params?.ancestorPids?.length) {
           // Match this connection to the pane it runs inside. The walk is done
           // HERE, from /proc, rather than trusting the ancestor list the client
           // computed: the client's own walk started above its pid, stopped at
@@ -528,8 +534,15 @@ class MCPServer extends EventEmitter {
           if (hit) {
             assignedId = hit.agent.id;
             this.emit('agent:pane_matched', { agentId: hit.agent.id, via: hit.via });
+            if (claimed && claimed !== hit.agent.id) {
+              this.emit('agent:claim_rejected', { agentId: claimed, reason: `runs inside ${hit.agent.id}`, bug: 'bug-22' });
+            }
           }
         }
+        // Outside every pane tree is normal for a claim: codex's bridge is a
+        // child of the shared app-server daemon, which is why it is handed
+        // --agent-id in the first place.
+        if (!assignedId && claimed) assignedId = claimed;
 
         if (!assignedId && params?.agentType) {
           // External agent via bridge - assign a unique ID. Host segment comes
