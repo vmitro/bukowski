@@ -13,7 +13,12 @@
 // Two checks, both source-driven so a new binding is covered automatically:
 //   1. duplicate case labels inside any one key table — always a failure;
 //   2. bound actions nobody consumes — locked to the KNOWN_DEAD list below so
-//      the existing backlog is explicit and any NEW dead key fails the suite.
+//      any backlog is explicit and any NEW dead key fails the suite.
+//
+//   bug-14 The backlog check 2 was written against: H, L, w> w< wx wr and the
+//          whole 'a' IPC submap returned actions with no handler. The IPC
+//          submap is gone (FIPA s/S and chat do its job); the rest now act,
+//          and section 4 drives the layout ones against a real tree.
 
 const fs = require('fs');
 const path = require('path');
@@ -28,17 +33,12 @@ const ok = (cond, msg) => {
 };
 
 // Actions that are bound to a key but reach no handler and no consumer.
-// Filed as bug-14. Shrink this list as they are implemented or unbound —
-// never grow it to silence a new failure.
-const KNOWN_DEAD = new Set([
-  'show_help', 'load_session',
-  'rotate_layout', 'swap_pane', 'resize_width',
-  'ipc_broadcast', 'ipc_connect', 'ipc_disconnect', 'ipc_log', 'ipc_send',
-]);
+// Emptied by bug-14 — never grow it to silence a new failure.
+const KNOWN_DEAD = new Set([]);
 
 // ── 1. No key table binds the same key twice ────────────────────────────────
 const src = fs.readFileSync(path.join(ROOT, 'src', 'input', 'InputRouter.js'), 'utf8');
-for (const method of ['handlePrefixCommand', 'handleLayoutCommand', 'handleIPCCommand']) {
+for (const method of ['handlePrefixCommand', 'handleLayoutCommand']) {
   const start = src.indexOf(`  ${method}(`);
   ok(start !== -1, `${method} found in source`);
   if (start === -1) continue;
@@ -59,7 +59,7 @@ for (const method of ['handlePrefixCommand', 'handleLayoutCommand', 'handleIPCCo
 const handled = new Set(Object.keys(new ActionDispatcher().handlers));
 const multi = fs.readFileSync(path.join(ROOT, 'multi.js'), 'utf8');
 // InputRouter consumes its own prefix actions as router state, not as work.
-const ROUTER_STATE = new Set(['layout_prefix', 'ipc_prefix', 'mode_change', 'command_start', 'search_start']);
+const ROUTER_STATE = new Set(['layout_prefix', 'mode_change', 'command_start', 'search_start']);
 const consumed = (action) => handled.has(action)
   || ROUTER_STATE.has(action)
   || multi.includes(`'${action}'`);
@@ -71,7 +71,6 @@ keys.push('\x16');
 const tables = {
   prefix: (r, k) => r.handlePrefixCommand(k),
   layout: (r, k) => r.handleLayoutCommand(k),
-  ipc: (r, k) => r.handleIPCCommand(k),
 };
 
 const deadNow = new Set();
@@ -102,6 +101,40 @@ ok(staleAllowances.length === 0,
 ok(new InputRouter().handlePrefixCommand('S').action === 'acl_send_start',
   '<C-Space>S resolves to the ACL request-send it has always performed');
 ok(consumed('acl_send_start'), 'and that action has a consumer');
+
+// ── 4. The bug-14 layout keys do what the help says ─────────────────────────
+// Tree: [ A | [ B / C ] ] — a side-by-side split whose right half is stacked.
+const { LayoutManager } = require(path.join(ROOT, 'src', 'layout', 'LayoutManager'));
+const { splitHandlers } = require(path.join(ROOT, 'src', 'handlers', 'layout', 'splitHandlers'));
+function tree() {
+  const lm = new LayoutManager({ layout: null });
+  lm.initSinglePane('A');
+  lm.splitHorizontal('B');
+  lm.splitVertical('C');
+  const ctx = { layoutManager: lm, resizes: 0, onHandleResize: () => { ctx.resizes++; } };
+  return { lm, ctx, byAgent: (a) => lm.getAllPanes().find((p) => p.agentId === a) };
+}
+const GREW = 0.6 / 1.1;   // 0.5 + 10%, renormalised against 0.5
+const order = (container) => container.children.map((c) => c.agentId || '[]').join(',');
+{
+  const { lm, ctx, byAgent } = tree();   // focus: C, in the stacked split
+  const stack = byAgent('C').parent, root = lm.layout;
+  splitHandlers.resize_width(ctx, { delta: 10 });
+  ok(Math.abs(root.ratios[1] - GREW) < 1e-9 && stack.ratios[1] === 0.5,
+    '> widens the focused branch in the side-by-side split, not the stack it sits in');
+  splitHandlers.resize(ctx, { delta: 10 });
+  ok(Math.abs(stack.ratios[1] - GREW) < 1e-9, '+ makes the focused pane taller in its stack');
+  splitHandlers.swap_pane(ctx, {});
+  ok(order(stack) === 'C,B' && lm.getFocusedPane().agentId === 'C' && ctx.resizes === 3,
+    'x swaps the focused pane with its neighbour and keeps focus on it');
+  ok(Math.abs(stack.ratios[1] - GREW) < 1e-9, 'swap leaves each slot its size');
+  lm.focusPane(byAgent('A').id);
+  splitHandlers.rotate_layout(ctx, {});
+  ok(order(root) === '[],A' && lm.getFocusedPane().agentId === 'A', 'r rotates the focused split');
+  lm.toggleZoom();
+  splitHandlers.swap_pane(ctx, {});
+  ok(!lm.isZoomed() && order(lm.layout) === 'A,[]', 'swap while zoomed unzooms and acts on the real tree');
+}
 
 if (failed > 0) {
   console.log(`${failed} assertion(s) failed`);

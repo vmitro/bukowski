@@ -1204,10 +1204,8 @@ class Compositor {
     if (prefixState) {
       if (prefixState === 'layout') {
         hint = '(w)layout: (s)plit (v)split (c)lose (z)oom';
-      } else if (prefixState === 'ipc') {
-        hint = '(a)gent: (s)end (b)cast (l)og';
       } else {
-        hint = 'bukowski';
+        hint = 'bukowski · (H)elp';
       }
     } else if (this.searchState?.active) {
       hint = 'Enter:search Esc:cancel';

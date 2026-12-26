@@ -527,14 +527,20 @@ class LayoutManager {
   }
 
   /**
-   * Resize focused pane
+   * Resize focused pane along one axis: the nearest enclosing split of that
+   * orientation ('horizontal' = side by side, so width; 'vertical' = height)
+   * gives the focused pane's branch delta percent more or less.
+   * @param {number} delta
+   * @param {'horizontal'|'vertical'} [orientation] - omitted: the direct parent
    */
-  resizeFocused(delta) {
-    const pane = this.findPane(this.focusedPaneId);
-    if (!pane || !pane.parent) return;
+  resizeFocused(delta, orientation) {
+    let child = this.findPane(this.focusedPaneId);
+    if (!child) return;
+    while (child.parent && orientation && child.parent.orientation !== orientation) child = child.parent;
+    if (!child.parent) return;
 
-    const parent = pane.parent;
-    const idx = parent.children.indexOf(pane);
+    const parent = child.parent;
+    const idx = parent.children.indexOf(child);
 
     // Adjust ratio
     const change = delta / 100;
@@ -671,6 +677,37 @@ class LayoutManager {
     }
 
     this.resizeBorder(container, borderIndex, delta);
+    return true;
+  }
+
+  /**
+   * Exchange the focused pane with the next one in its split (the previous
+   * one when it is last), as vim's CTRL-W x. A sibling subtree moves whole;
+   * focus stays with the focused pane, and each slot keeps its size.
+   * @returns {boolean} - whether anything moved
+   */
+  swapFocused() {
+    const pane = this.findPane(this.focusedPaneId);
+    const parent = pane?.parent;
+    if (!parent || parent.children.length < 2) return false;
+    const i = parent.children.indexOf(pane);
+    const j = i + 1 < parent.children.length ? i + 1 : i - 1;
+    [parent.children[i], parent.children[j]] = [parent.children[j], parent.children[i]];
+    this.invalidateCache();
+    return true;
+  }
+
+  /**
+   * Rotate the focused pane's split one step forward, as vim's CTRL-W r: the
+   * last child becomes the first. Slots keep their sizes; focus stays with
+   * the focused pane.
+   * @returns {boolean} - whether anything moved
+   */
+  rotateFocused() {
+    const parent = this.findPane(this.focusedPaneId)?.parent;
+    if (!parent || parent.children.length < 2) return false;
+    parent.children.unshift(parent.children.pop());
+    this.invalidateCache();
     return true;
   }
 

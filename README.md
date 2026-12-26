@@ -67,7 +67,6 @@ to send it to the agent. Change it with `BUKOWSKI_PREFIX=C-b` or at runtime with
 | Key | Action |
 |-----|--------|
 | `w` / `W` | layout submap (see below) |
-| `a` | IPC/messaging submap |
 | `c` | focus or create the chat pane |
 | `d` | dashboard overlay |
 | `s` / `S` | quick-send a FIPA message (inform / request) to a neighbouring agent |
@@ -76,6 +75,10 @@ to send it to the agent. Change it with `BUKOWSKI_PREFIX=C-b` or at runtime with
 | `[` / `]` | previous / next pane |
 | `/` `?` | search forward / backward |
 | `:` | command mode |
+| `m` | release / re-take the mouse |
+| `L` | list saved sessions (load one with `bukowski --restore <name>`) |
+| `H` | print this key table into the focused pane |
+| `q` / `Q` | quit / force quit |
 
 ### Layout — `Ctrl+Space w` then
 
@@ -90,6 +93,8 @@ to send it to the agent. Change it with `BUKOWSKI_PREFIX=C-b` or at runtime with
 | `=` | equalize pane sizes |
 | `+` `-` | grow / shrink height |
 | `>` `<` | grow / shrink width |
+| `x` | swap the focused pane with its neighbour |
+| `r` | rotate the focused split |
 
 `split`/`vsplit` take an agent type, so `:split codex`, `:vsplit gemini`, `:split chat`, and `:split dashboard` all work.
 

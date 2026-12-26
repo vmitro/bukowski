@@ -13,7 +13,6 @@ class InputRouter {
     this.mode = 'insert';         // 'insert' | 'normal' | 'visual' | 'visual-line' | 'visual-block' | 'search' | 'chat'
     this.prefixActive = false;    // CTRL+Space was pressed
     this.layoutPrefix = false;    // Waiting for layout command (after 'w')
-    this.ipcPrefix = false;       // Waiting for IPC command (after 'a')
     this.pendingCount = '';       // For numeric prefixes like "3j"
 
     // Register system state
@@ -67,7 +66,6 @@ class InputRouter {
     if (data === '\x1b') {
       this.prefixActive = false;
       this.layoutPrefix = false;
-      this.ipcPrefix = false;
       this.pendingCount = '';
       this.awaitingRegister = false;
       this.selectedRegister = null;
@@ -127,12 +125,6 @@ class InputRouter {
     if (this.layoutPrefix) {
       this.layoutPrefix = false;
       return this.handleLayoutCommand(data);
-    }
-
-    // Handle IPC prefix (after CTRL+Space a)
-    if (this.ipcPrefix) {
-      this.ipcPrefix = false;
-      return this.handleIPCCommand(data);
     }
 
     // Mode-specific handling
@@ -199,11 +191,9 @@ class InputRouter {
         this.layoutPrefix = true;
         return { action: 'layout_prefix' };
 
-      // IPC prefix
-      case 'a':
-      case 'A':
-        this.ipcPrefix = true;
-        return { action: 'ipc_prefix' };
+      // 'a' was an IPC submap (send/broadcast/log/connect/disconnect) whose
+      // keys never had a handler; FIPA quick-send (s/S) and chat (c) do that
+      // job, so the submap is gone and 'a' is free (bug-14).
 
       // Focus/create chat pane (don't change mode - chat is now pane-based)
       case 'c':
@@ -311,21 +301,6 @@ class InputRouter {
 
       default:
         return { action: 'unknown_layout', key };
-    }
-  }
-
-  /**
-   * Handle IPC commands (after CTRL+Space a)
-   */
-  handleIPCCommand(key) {
-    switch (key) {
-      case 's': return { action: 'ipc_send' };
-      case 'b': return { action: 'ipc_broadcast' };
-      case 'l': return { action: 'ipc_log' };
-      case 'c': return { action: 'ipc_connect' };
-      case 'd': return { action: 'ipc_disconnect' };
-      default:
-        return { action: 'unknown_ipc', key };
     }
   }
 
@@ -1255,7 +1230,7 @@ class InputRouter {
    * Check if in prefix mode
    */
   isPrefixActive() {
-    return this.prefixActive || this.layoutPrefix || this.ipcPrefix;
+    return this.prefixActive || this.layoutPrefix;
   }
 
   /**
@@ -1264,7 +1239,6 @@ class InputRouter {
   getPrefixState() {
     if (this.prefixActive) return 'prefix';
     if (this.layoutPrefix) return 'layout';
-    if (this.ipcPrefix) return 'ipc';
     return null;
   }
 

@@ -104,9 +104,27 @@ const splitHandlers = {
     ctx.onHandleResize();
   },
 
+  // + / - grow and shrink height, > / < width: each acts on the nearest split
+  // of its axis, so the keys do what they say whatever the pane's parent is.
   resize(ctx, result) {
-    ctx.layoutManager.resizeFocused(result.delta);
+    ctx.layoutManager.resizeFocused(result.delta, 'vertical');
     ctx.onHandleResize();
+  },
+
+  resize_width(ctx, result) {
+    ctx.layoutManager.resizeFocused(result.delta, 'horizontal');
+    ctx.onHandleResize();
+  },
+
+  // Swap and rotate reorder the real tree; the zoom view holds only one pane.
+  swap_pane(ctx, _result) {
+    if (ctx.layoutManager.isZoomed()) ctx.layoutManager.toggleZoom();
+    if (ctx.layoutManager.swapFocused()) ctx.onHandleResize();
+  },
+
+  rotate_layout(ctx, _result) {
+    if (ctx.layoutManager.isZoomed()) ctx.layoutManager.toggleZoom();
+    if (ctx.layoutManager.rotateFocused()) ctx.onHandleResize();
   },
 
   // Tab keys act on the TAB BAR, which lists agents — not on panes. Indexing
