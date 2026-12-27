@@ -67,6 +67,24 @@ function normalizeParts(parts) {
 }
 const { readSessionTitle, transcriptClaimsAlias } = require('../utils/agentSessions');
 
+const REVIEW_KINDS = ['adr', 'plan', 'doc'];
+const REVIEW_MAX = 256 * 1024;
+
+/**
+ * Mirror a document under review to HedgeDoc (ADR 0006) so it has a link the
+ * human can open in a full editor. HedgeDoc 1.x only creates notes, so every
+ * revision is its own alias. Off when BUKOWSKI_HEDGEDOC_URL is unset; the
+ * review itself never depends on it (the Markdown travels with the message).
+ */
+async function postToHedgeDoc(alias, markdown) {
+  const base = (process.env.BUKOWSKI_HEDGEDOC_URL || '').replace(/\/+$/, '');
+  if (!base) return null;
+  const res = await fetch(`${base}/new/${alias}`, { method: 'POST', redirect: 'manual',
+    headers: { 'content-type': 'text/markdown' }, body: markdown, signal: AbortSignal.timeout(10000) });
+  if (res.status !== 302) throw new Error(`HedgeDoc answered ${res.status} for ${alias}`);
+  return `${base}/${alias}`;
+}
+
 class MCPServer extends EventEmitter {
   constructor(session, fipaHub, ipcHub, dashboardStore = null) {
     super();
@@ -1029,6 +1047,37 @@ class MCPServer extends EventEmitter {
           args.conversationId, args.inReplyTo, meta);
       }
 
+      case 'submit_for_review': {
+        // A document for the human to read, annotate and send back (ADR 0006):
+        // the text says what it is, the Markdown rides in meta.review for the
+        // app, and the verdict comes back as an ordinary FIPA reply from user.
+        requireString('title');
+        const kind = args.kind || 'adr';
+        if (!REVIEW_KINDS.includes(kind)) throw new Error(`submit_for_review kind must be one of ${REVIEW_KINDS.join('|')}`);
+        let markdown = args.markdown;
+        if (typeof markdown !== 'string' && typeof args.path === 'string') {
+          if (!path.isAbsolute(args.path)) throw new Error('submit_for_review path must be absolute');
+          markdown = fs.readFileSync(args.path, 'utf8');
+        }
+        if (typeof markdown !== 'string' || !markdown.trim()) throw new Error('submit_for_review needs markdown or path');
+        if (Buffer.byteLength(markdown) > REVIEW_MAX) throw new Error(`submit_for_review document over ${REVIEW_MAX / 1024} KiB`);
+        const slug = args.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+          .replace(new RegExp(`^${kind}-`), '').slice(0, 48) || 'doc';
+        const alias = `${kind}-${slug}-${Date.now().toString(36)}`;
+        let url = null;
+        try { url = await postToHedgeDoc(alias, markdown); } catch (e) { console.error(`[review] ${e.message}`); }
+        const review = { kind, title: args.title, markdown, url, alias: url ? alias : null };
+        if (typeof args.summary === 'string' && args.summary) review.summary = args.summary;
+        const meta = { urgency: args.urgency || 'answer', expectsReply: true, review,
+          re: args.re || `review: ${args.title}` };
+        const text = `Review requested (${kind.toUpperCase()}): ${args.title}`
+          + (review.summary ? `\n${review.summary}` : '') + (url ? `\n${url}` : '');
+        meta.spoken = `Review requested: ${args.title}.`;
+        const out = await this._sendFipaMessage('inform', callerAgentId, 'user', text,
+          args.conversationId, args.inReplyTo, meta);
+        return { ...out, url, alias: review.alias };
+      }
+
       case 'set_notifications': {
         if (typeof args.enabled !== 'boolean') {
           throw new Error('set_notifications requires enabled: true|false');
@@ -1612,7 +1661,7 @@ class MCPServer extends EventEmitter {
       text,
       ts: message._timestamp || Date.now(),
     };
-    for (const k of ['re', 'urgency', 'expectsReply', 'spoken', 'options', 'lang', 'parts']) {
+    for (const k of ['re', 'urgency', 'expectsReply', 'spoken', 'options', 'lang', 'parts', 'review']) {
       if (meta[k] !== undefined) params[k] = meta[k];
     }
     const line = JSON.stringify({ jsonrpc: '2.0', method: 'notifications/user/message', params }) + '\n';

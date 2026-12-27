@@ -30,6 +30,24 @@ const USER_TOOLS = [
       },
     },
   },
+  {
+    name: 'submit_for_review',
+    description: 'Ask the HUMAN to review a document you wrote — an ADR, a plan, a design doc (ADR 0006). They read it rendered in the bukowski app, comment on single paragraphs, and send back a verdict: APPROVED, CHANGES REQUESTED or COMMENTS. The verdict arrives like any FIPA message from `user` on the returned conversationId, each comment quoting the paragraph it is about. To submit a revision, call this again with the same conversationId: the app shows what changed since the last one. Pass either `markdown` or an absolute `path` to the file. If a HedgeDoc mirror is configured the result carries its `url` (open it to edit in a full editor).',
+    inputSchema: {
+      type: 'object', required: ['title'],
+      properties: {
+        title: { type: 'string', description: 'The document title, e.g. "ADR 0007: retry policy for the relay"' },
+        markdown: { type: 'string', description: 'The document as Markdown (max 256 KiB)' },
+        path: { type: 'string', description: 'Absolute path to the Markdown file, instead of `markdown`' },
+        kind: { type: 'string', enum: ['adr', 'plan', 'doc'], description: 'What it is (default adr)' },
+        summary: { type: 'string', description: 'One or two lines: what you want reviewed, or what changed in this revision' },
+        re: { type: 'string', description: 'One line: what this answers (default "review: <title>")' },
+        urgency: { type: 'string', enum: ['fyi', 'answer', 'blocking'], description: 'answer (default); blocking if you are stopped until the review comes back' },
+        conversationId: { type: 'string', description: 'The review thread, to submit a revision into it' },
+        inReplyTo: { type: 'string', description: 'Message id this answers (e.g. the review you are addressing)' },
+      },
+    },
+  },
 ];
 
 module.exports = { USER_TOOLS };
