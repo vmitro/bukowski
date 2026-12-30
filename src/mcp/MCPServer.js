@@ -69,6 +69,7 @@ function normalizeParts(parts) {
 const { readSessionTitle, transcriptClaimsAlias } = require('../utils/agentSessions');
 
 const REVIEW_KINDS = ['adr', 'plan', 'doc'];
+const USER_REPLY_PERFORMATIVES = ['inform', 'agree', 'refuse'];
 const REVIEW_MAX = 256 * 1024;
 
 /**
@@ -624,10 +625,20 @@ class MCPServer extends EventEmitter {
           // seat: a seat id changes on restart and may be someone else's by
           // the time the human answers (bug-51, ADR 0003).
           const to = this._agentBySession(params.agentSessionId) || params.to;
+          // Reactions (thumbs, emoji) and yes/no answers. A yes/no to a
+          // query-if goes back as agree/refuse; a reaction rides in
+          // meta.reaction and, unless it answers a question, is quiet: queued
+          // for the agent's next drain without waking it or blocking its stop.
+          const performative = USER_REPLY_PERFORMATIVES.includes(params.performative) ? params.performative : 'inform';
+          const meta = { via: params.via || 'sink' };
+          if (typeof params.reaction === 'string' && params.reaction.trim()) {
+            meta.reaction = { emoji: params.reaction.trim().slice(0, 16), on: params.inReplyTo || null };
+          }
+          if (params.quiet === true) meta.quiet = true;
           const result = this._sendFipaMessage(
-            'inform', 'user', to, params.text,
+            performative, 'user', to, params.text,
             params.conversationId || null, params.inReplyTo || null,
-            { via: params.via || 'sink' }
+            meta
           );
           this._sendResult(socket, id, result);
         } catch (err) {
@@ -721,7 +732,8 @@ class MCPServer extends EventEmitter {
         // the dangerous-flag path (one connection that actually injects). If a
         // push didn't land (dead connection) the entry stays unmarked and the
         // hook still delivers it; get_pending_messages always returns everything.
-        const visible = queue.filter((m) => !m._channelDelivered);
+        // Quiet messages (reactions) do not block a stop or prompt a drain.
+        const visible = queue.filter((m) => !m._channelDelivered && !m._meta?.quiet);
         const limit = Math.max(1, Math.min(20, params?.limit || 5));
         const previews = visible.slice(0, limit).map((m) => {
           let excerpt = '';
@@ -2469,6 +2481,11 @@ class MCPServer extends EventEmitter {
     // delivers it at the safe turn boundary. Idle agents get the immediate push.
     if (this._isBusy(agentId)) {
       this._debugPush(agentId, 'busy-suppressed');
+      return;
+    }
+    // A quiet message (a reaction) never wakes: it waits for the next drain.
+    if (message?._meta?.quiet) {
+      this._debugPush(agentId, 'quiet');
       return;
     }
     // The agent asked for quiet. The message is already queued, so this costs

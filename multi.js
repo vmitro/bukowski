@@ -913,7 +913,8 @@ terminal.registerSignalHandlers();
       if (muted) {
         console.log(`[fipa] ${to} is muted; queued without a nudge`);
       }
-      if (agent?.pty && !muted && localSenderId(message.sender?.name) !== to && !claudeViaChannel) {
+      const quiet = !!message._meta?.quiet; // a reaction: no wake, read on next drain
+      if (agent?.pty && !muted && !quiet && localSenderId(message.sender?.name) !== to && !claudeViaChannel) {
         let prompt;
         if (agent.type === 'claude') {
           const sender = message.sender?.name || 'unknown';
