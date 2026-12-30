@@ -22,6 +22,7 @@ const { resolvePaneAgent, parseStat } = require('../utils/procTree');
  * Communication is via Unix socket in /tmp/bukowski-mcp-<pid>.sock
  */
 const { AliasStore } = require('./AliasStore');
+const { buildMatchers, redactDeep } = require('../utils/redact');
 const { HintEngine } = require('./Hints');
 
 /**
@@ -583,6 +584,8 @@ class MCPServer extends EventEmitter {
           });
         }
 
+        if (params?.role === 'redactor') clientState.redactor = true;
+
         if (params?.role === 'user-sink') {
           clientState.userSink = true;
           this.userSinks.add(socket);
@@ -627,6 +630,23 @@ class MCPServer extends EventEmitter {
             { via: params.via || 'sink' }
           );
           this._sendResult(socket, id, result);
+        } catch (err) {
+          this._sendError(socket, id, -32000, err.message);
+        }
+        break;
+      }
+
+      case 'redact': {
+        // Fleet redaction (todo-16): scripts/ops/fipa-redact.js connects as
+        // role:'redactor' and asks every live instance to replace leaked values
+        // in its in-memory FIPA state, then save. Editing the session file alone
+        // is not enough: the next autosave writes the old bodies back.
+        if (!clientState.redactor) {
+          this._sendError(socket, id, -32600, 'redact requires role:redactor');
+          break;
+        }
+        try {
+          this._sendResult(socket, id, this.redactFipa(params?.values, { dry: !!params?.dry }));
         } catch (err) {
           this._sendError(socket, id, -32000, err.message);
         }
@@ -1668,6 +1688,36 @@ class MCPServer extends EventEmitter {
     for (const sock of this.userSinks) {
       try { sock.write(line); } catch { this.userSinks.delete(sock); }
     }
+  }
+
+  /**
+   * Replace leaked values in this instance's in-memory FIPA state: conversation
+   * history (what the session file saves), undelivered inbox queues, and chat
+   * panes' copies. Emits 'fipa:redacted' so multi.js saves at once. The values
+   * themselves are never returned or logged.
+   * @param {string[]} values
+   * @param {{dry?: boolean}} opts
+   * @returns {{conversations:number, queued:number, chat:number, saved:boolean}}
+   */
+  redactFipa(values, { dry = false } = {}) {
+    const matchers = buildMatchers(values);
+    const seen = new Set();
+    let conversations = 0;
+    for (const conv of this.fipaHub?.conversations?.conversations?.values?.() || []) {
+      conversations += redactDeep(conv.messages, matchers, { dry, seen });
+    }
+    let queued = 0;
+    for (const queue of this.messageQueues.values()) queued += redactDeep(queue, matchers, { dry, seen });
+    let chat = 0;
+    for (const agent of this.session?.getAllAgents?.() || []) {
+      if (!Array.isArray(agent.messages)) continue;
+      const n = redactDeep(agent.messages, matchers, { dry, seen });
+      chat += n;
+      if (n && !dry) { try { agent._render?.(); } catch { /* repaint is cosmetic */ } }
+    }
+    const total = conversations + queued + chat;
+    if (total && !dry) this.emit('fipa:redacted', { matches: total });
+    return { conversations, queued, chat, saved: !!(total && !dry) };
   }
 
   /**

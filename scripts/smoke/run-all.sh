@@ -54,6 +54,7 @@ scripts=(
   "$here/50-reply-hints.js"
   "$here/51-notify-options.js"
   "$here/60-submit-for-review.js"
+  "$here/61-fipa-redact.js"
   "$here/52-command-completion.js"
   "$here/53-election-residents.js"
   "$here/54-dashboard-session-identity.js"

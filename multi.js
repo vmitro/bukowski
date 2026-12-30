@@ -2718,6 +2718,8 @@ terminal.registerSignalHandlers();
   // unref() so the timer never keeps the process alive on its own.
   const autosaveTimer = setInterval(autosaveSession, AUTOSAVE_MS);
   if (typeof autosaveTimer.unref === 'function') autosaveTimer.unref();
+  // A redaction (scripts/ops/fipa-redact.js) must reach disk now, not on the next tick.
+  mcpServer?.on?.('fipa:redacted', () => { autosaveSession(); });
 
   // Register shutdown callbacks for SIGINT/SIGTERM
   terminal.onShutdown(() => {
